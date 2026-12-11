@@ -349,11 +349,38 @@ def enrich_dataset(ds: Dataset, *, workers: int = 6,
     return ds
 
 
+class DatasetUnavailableError(RuntimeError):
+    """The dataset file exists but can't be loaded (e.g. an un-downloaded Git LFS pointer)."""
+
+
+# Every Git LFS pointer file starts with this line (https://git-lfs.com spec v1).
+_LFS_POINTER_PREFIX = b"version https://git-lfs"
+
+
 def load_dataset(path: Path = DATASET_PATH) -> Dataset | None:
+    """Load the pickled Dataset; None if the file doesn't exist.
+
+    Raises DatasetUnavailableError with a fix-it message when the file is a Git LFS
+    pointer (the repo was cloned or deployed without downloading LFS files) or is
+    truncated/corrupt, instead of an opaque UnpicklingError."""
     if not path.exists():
         return None
     with open(path, "rb") as f:
-        ds = pickle.load(f)
+        if f.read(len(_LFS_POINTER_PREFIX)) == _LFS_POINTER_PREFIX:
+            raise DatasetUnavailableError(
+                f"{path.name} is a Git LFS pointer, not the dataset itself: this copy of the "
+                "repo was cloned or deployed without downloading Git LFS files. Install Git LFS "
+                "and run `git lfs pull` (or make sure your host fetches LFS files), then try again."
+            )
+        f.seek(0)
+        try:
+            ds = pickle.load(f)
+        except (pickle.UnpicklingError, EOFError) as e:
+            raise DatasetUnavailableError(
+                f"{path.name} could not be read ({type(e).__name__}: {e}). It may be truncated "
+                "or corrupt: re-download it with `git lfs pull`, or rebuild it with "
+                "`python run.py collect`."
+            ) from e
     # Backfill Phase B attributes on older pickles
     for attr in ("allcomp_minutes", "allcomp_matches", "injuries", "transfer_dates"):
         if not hasattr(ds, attr):

@@ -8,8 +8,8 @@
 - Empirical-Bayes shrinkage k ≈ **44.8** (Sporting k≈40.3, Financial k≈22.0; Kish effective-N & season-block bootstrap).
 - **In-sample validity** (`n=930` club-seasons, full-spell score): Spearman ρ(Composite, pos) = **-0.273**, controlled Pooled OLS β = **-0.633 (t=-5.19)**, Within-club FE β = **-0.271 (t=-2.36)**.
 - **Strict out-of-time validity** (zero future leakage — scored strictly using info ≤ season `y`): vs pre-window `PPG_(y-1)` baseline: `t+1` PPG β = **0.0315 (t=2.8, placebo p=0.02)**, `t+2` t = **2.51**, `t+3` t = **3.09** · incremental above same-season `PPG_y`: `t+1` PPG β = **-0.0069 (t=-0.61)**, `t+2` t = **-0.85**, `t+3` t = **0.66**.
-- **Backwards pre-trend check** (predicting pre-arrival `PPG_(y-1)` from `≤ y` scores, controlling for `PPG_(y-2)` + spend + league FE, `n=713`): Composite `t = -0.37`, Sporting `t = -1.47`, Financial **`t = +2.34`** (the Financial score "predicts" the season before the signings arrived because clubs coming off a strong year get better entry terms and valuation tailwinds).
-- **Takeaway:** These scores measure how well a club's signings played and held value once signed; they do not forecast extra league-table gains in future seasons beyond current form.
+- **Backwards pre-trend check** (predicting pre-arrival `PPG_(y-1)` from `≤ y` scores, controlling for `PPG_(y-2)` + spend + league FE, `n=713`): Composite `t = -0.37`, Sporting `t = -1.47`, Financial **`t = +2.34`**. The Financial score "predicts" the season before the signings arrived (t = +2.34), so part of its signal likely reflects the club's form before the window rather than recruitment alone. Composite and Sporting pass.
+- **Takeaway:** These scores measure how well a club's signings played and held value once signed. Higher-scoring clubs do finish better the following season (t = +2.80 against the pre-window baseline), but no better than their current-season results already imply (t = -0.61).
 
 ## League averages (ex-ante weighted /10)
 | League | Signings | Composite | Sporting | Financial |

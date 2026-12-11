@@ -124,7 +124,10 @@ def test_fast_app_bundle_parity_and_hit_rate_pct(tmp_path):
     assert clubs.iloc[0]["hit_rate_pct"] == pytest.approx(100.0)
     assert clubs.iloc[0]["mature_sporting_excess"] is not None
     assert clubs.iloc[0]["mature_financial_excess"] is not None
-    assert "measure how well a club's signings played" in _v.get("conclusion", "")
+    # The takeaway survives the precomputed round-trip and matches its own numbers
+    # (this one-club fixture is too small for the out-of-time regressions to run).
+    assert _v.get("conclusion") == validity.interpret(_v)["conclusion"]
+    assert _v["conclusion"].startswith("Not enough")
 
     # If pipeline code changes without rerunning `run.py analyze`, precomputed JSONs
     # MUST be invalidated so the app falls back to live re-scoring instead of stale numbers.

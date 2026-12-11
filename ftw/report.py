@@ -194,13 +194,9 @@ def _write_markdown(ds: Dataset, results: dict, path: Path,
     if validity:
         reg = validity.get("regression") or {}
         oot = validity.get("oot") or {}
-        oot_s = validity.get("oot_sporting") or {}
-        oot_f = validity.get("oot_financial") or {}
         pl_pre = oot.get("placebo_pre") or {}
-        concl = validity.get("conclusion") or (
-            "These scores measure how well a club's signings played and held value once signed; "
-            "they do not forecast extra league-table gains in future seasons beyond current form."
-        )
+        from .validity import backwards_t, interpret   # lazy: validity pulls in the full pipeline
+        narr = interpret(validity)
         lines.append(
             f"- **In-sample validity** (`n={validity.get('n')}` club-seasons, full-spell score): "
             f"Spearman ρ(Composite, pos) = **{validity.get('corr_recruitment_vs_position')}**, "
@@ -215,16 +211,18 @@ def _write_markdown(ds: Dataset, results: dict, path: Path,
             f"incremental above same-season `PPG_y`: `t+1` PPG β = **{oot.get('inc_t1_ppg_beta')} (t={oot.get('inc_t1_ppg_t')})**, "
             f"`t+2` t = **{oot.get('inc_t2_ppg_t')}**, `t+3` t = **{oot.get('inc_t3_ppg_t')}**."
         )
-        if oot_f.get("back_tm1_ppg_t") is not None:
+        if narr["backwards_note"]:
+            ts = ", ".join(
+                (f"{n} **`t = {t:+.2f}`**" if n in narr["backwards_failing"] else f"{n} `t = {t:+.2f}`")
+                if isinstance(t, (int, float)) else f"{n} `t = —`"
+                for n, t in backwards_t(validity).items()
+            )
             lines.append(
                 f"- **Backwards pre-trend check** (predicting pre-arrival `PPG_(y-1)` from `≤ y` scores, "
                 f"controlling for `PPG_(y-2)` + spend + league FE, `n={oot.get('back_tm1_ppg_n')}`): "
-                f"Composite `t = {oot.get('back_tm1_ppg_t')}`, Sporting `t = {oot_s.get('back_tm1_ppg_t')}`, "
-                f"Financial **`t = {oot_f.get('back_tm1_ppg_t'):+.2f}`** "
-                "(the Financial score \"predicts\" the season before the signings arrived because clubs "
-                "coming off a strong year get better entry terms and valuation tailwinds)."
+                f"{ts}. {narr['backwards_note']}"
             )
-        lines.append(f"- **Takeaway:** {concl}")
+        lines.append(f"- **Takeaway:** {narr['conclusion']}")
     lines.append("")
 
     lines.append("## League averages (ex-ante weighted /10)")

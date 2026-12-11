@@ -125,8 +125,11 @@ def main():
     sub.add_parser("sensitivity")
     sub.add_parser("validity")
     args = p.parse_args()
-    {"collect": cmd_collect, "enrich": cmd_enrich, "analyze": cmd_analyze, "all": cmd_all,
-     "sensitivity": cmd_sensitivity, "validity": cmd_validity}[args.cmd](args)
+    try:
+        {"collect": cmd_collect, "enrich": cmd_enrich, "analyze": cmd_analyze, "all": cmd_all,
+         "sensitivity": cmd_sensitivity, "validity": cmd_validity}[args.cmd](args)
+    except collect.DatasetUnavailableError as e:
+        sys.exit(f"Error: {e}")
 
 
 if __name__ == "__main__":

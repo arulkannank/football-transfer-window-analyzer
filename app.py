@@ -21,6 +21,7 @@ import streamlit as st
 
 import config
 from ftw import appdata
+from ftw.collect import DatasetUnavailableError
 
 st.set_page_config(page_title="Transfer Window Analyzer", page_icon="⚽", layout="wide")
 
@@ -65,7 +66,11 @@ def _csv_bytes(df: pd.DataFrame) -> bytes:
 
 
 # ----------------------------------------------------------------------------
-bundle = load(appdata.cache_signature())
+try:
+    bundle = load(appdata.cache_signature())
+except DatasetUnavailableError as e:
+    st.error(f"**The dataset couldn't be loaded.** {e}")
+    st.stop()
 if bundle is None:
     st.error("No dataset or output bundle found. Build it first:  `python run.py collect && python run.py analyze`")
     st.stop()
@@ -92,11 +97,14 @@ with st.expander("ℹ️ Methodology & column guide — how the Dual-Axis model 
 4. **Outbound Sales & Standalone Loans:** Permanent departures are graded separately on **Sale Execution** (`sale fee vs MV at departure`), **Homegrown / Pre-19 Sales** (confirmed academy promotions plus players aged ≤ 23 with no paid arrival since 2019/20), and **Prime Bosman Asset Leakage** (`age ≤ 29, MV ≥ €2m` lost for free; all releases yield €0 realized value). Non-converting incoming loans are scored on a dedicated **Loan Impact** track (`80% Sporting + 20% Loan-Fee Efficiency`).
 """)
 
-# URL query-param deep-linking
+# URL query-param deep-linking. Widgets are keyed and seeded from the URL only when
+# they have no value yet: passing `index=` derived from the URL on every run changed
+# the widget's identity after each switch, which silently discarded the next click.
 qp = st.query_params
-init_view_idx = VIEW_KEYS.get(str(qp.get("view", "")).lower(), 0)
+if "view" not in st.session_state:
+    st.session_state["view"] = VIEWS[VIEW_KEYS.get(str(qp.get("view", "")).lower(), 0)]
 
-view = st.sidebar.radio("View", VIEWS, index=init_view_idx)
+view = st.sidebar.radio("View", VIEWS, key="view")
 cur_view_key = KEY_BY_IDX[VIEWS.index(view)]
 if qp.get("view") != cur_view_key:
     qp["view"] = cur_view_key
@@ -217,14 +225,14 @@ def render_club():
         pool = clubs if league_pick == "All leagues" else \
             clubs[clubs["leagues"].str.contains(name_to_code[league_pick], regex=False)]
         names = pool.sort_values("club")["club"].tolist()
-        qp_club = qp.get("club", "")
-        if qp_club in names:
-            default = names.index(qp_club)
-        elif "Manchester City" in names:
-            default = names.index("Manchester City")
-        else:
-            default = 0
-        club_name = st.selectbox("Club", names, index=default)
+        # Seed from the URL (else the default club) only when the current pick isn't
+        # available: first load, returning to this view, or a league filter change.
+        if st.session_state.get("club") not in names:
+            qp_club = qp.get("club", "")
+            st.session_state["club"] = (qp_club if qp_club in names
+                                        else "Manchester City" if "Manchester City" in names
+                                        else names[0])
+        club_name = st.selectbox("Club", names, key="club")
         if qp.get("club") != club_name:
             qp["club"] = club_name
 
@@ -1346,11 +1354,11 @@ def render_leaderboard():
     oot_s = val.get("oot_sporting", {})
     oot_f = val.get("oot_financial", {})
     pl_pre = oot.get("placebo_pre") or {}
-    val_conclusion = val.get("conclusion") or (
-        "These scores measure how well a club's signings played and held value once signed; "
-        "they do not forecast extra league-table gains in future seasons beyond current form."
-    )
-    st.info(f"**Takeaway:** {val_conclusion}")
+    from ftw.validity import backwards_t, interpret as interpret_validity  # lazy: keeps cold start fast
+    narr = interpret_validity(val)
+    back = backwards_t(val)
+    back_num = {n: t for n, t in back.items() if isinstance(t, (int, float))}
+    st.info(f"**Takeaway:** {narr['conclusion']}")
     st.caption(
         f"**In-sample (full-spell score, n={val['n']}):** Composite ρ(pos) = **{val['corr_recruitment_vs_position']}**, "
         f"Sporting ρ = **{val.get('corr_sporting_vs_position')}**, Financial ρ = **{val.get('corr_financial_vs_position')}**. "
@@ -1369,21 +1377,28 @@ def render_leaderboard():
         cols[3].metric("Strict ≤y t+1 PPG (above y)", f"t = {oot.get('inc_t1_ppg_t')}",
                        help=f"Incremental check controlling for same-season PPG_y (tests whether year-1 score predicts EXTRA gains in y+1): "
                             f"β={oot.get('inc_t1_ppg_beta')}, Sport t={oot_s.get('inc_t1_ppg_t')}, Fin t={oot_f.get('inc_t1_ppg_t')}.")
-        back_fin_t = oot_f.get("back_tm1_ppg_t")
-        back_fin_lbl = f"t = {back_fin_t:+.2f}" if isinstance(back_fin_t, (int, float)) else "—"
-        cols[4].metric("Backwards y-1 (Fin ≤y)", back_fin_lbl,
-                       help=f"Pre-trend check predicting pre-arrival PPG_(y-1) controlling for PPG_(y-2) + spend + league FE: "
-                            f"Composite t={oot.get('back_tm1_ppg_t')}, Sporting t={oot_s.get('back_tm1_ppg_t')}, "
-                            f"Financial t={back_fin_t} (Financial picks up pre-existing club momentum / valuation tailwinds).")
+        if back_num:
+            worst = max(back_num, key=lambda n: abs(back_num[n]))
+            short = {"Composite": "Comp", "Sporting": "Sport", "Financial": "Fin"}.get(worst, worst)
+            back_lbl = f"{short} t = {back_num[worst]:+.2f}"
+        else:
+            back_lbl = "—"
+        cols[4].metric("Backwards y-1 (largest |t|)", back_lbl,
+                       help="Pre-trend check predicting pre-arrival PPG_(y-1) controlling for PPG_(y-2) + spend + league FE: "
+                            + ", ".join(f"{n} t={t:+.2f}" if isinstance(t, (int, float)) else f"{n} t=—"
+                                        for n, t in back.items())
+                            + (f". {narr['backwards_note']}" if narr["backwards_note"] else "."))
         cols[5].metric("Strict ≤y Placebo p", f"p = {pl_pre.get('perm_p_value', '—')}",
                        help=f"100 within-(league, season) shuffles on the zero-leakage ≤y score: "
                             f"mean placebo t = {pl_pre.get('placebo_mean_t')} (sd = {pl_pre.get('placebo_sd_t')}).")
-    if oot_f.get("back_tm1_ppg_t") is not None:
+    if narr["backwards_note"]:
+        back_ts = ", ".join(
+            f"{n} **`t = {t:+.2f}`**" if n in narr["backwards_failing"] else f"{n} `t = {t:+.2f}`"
+            for n, t in back_num.items()
+        )
         st.caption(
             f"**Backwards check (`PPG_(y-1)` | `PPG_(y-2)`, n={oot.get('back_tm1_ppg_n')}):** "
-            f"Composite `t = {oot.get('back_tm1_ppg_t')}`, Sporting `t = {oot_s.get('back_tm1_ppg_t')}`, "
-            f"Financial **`t = {oot_f.get('back_tm1_ppg_t'):+.2f}`** — the Financial score \"predicts\" the season "
-            "before the signings arrived because clubs coming off a strong year get better entry terms and valuation tailwinds."
+            f"{back_ts}. {narr['backwards_note']}"
         )
     if not vd.empty:
         vd["League"] = vd["league"].map(LEAGUE_NAME).fillna(vd["league"])

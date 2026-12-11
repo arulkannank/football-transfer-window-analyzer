@@ -28,6 +28,11 @@ import numpy as np
 from . import analyze as A, baselines as B, scoring, stats
 from .dataset import Dataset
 
+# |t| at or above this (~p < 0.05, two-sided) is reported as a real signal in the
+# plain-language interpretation; anything smaller is described as "no evidence".
+SIGNIFICANCE_T = 2.0
+_AXES = (("Composite", "oot"), ("Sporting", "oot_sporting"), ("Financial", "oot_financial"))
+
 
 def _league_dummies(rows: list) -> np.ndarray:
     leagues = sorted({r["league"] for r in rows if r.get("league")})
@@ -209,6 +214,82 @@ def _as_of_club_season_scores(ds: Dataset, signings: list, bl: B.Baselines) -> d
     }
 
 
+def _is_num(t) -> bool:
+    return isinstance(t, (int, float)) and not math.isnan(t)
+
+
+def _is_sig(t) -> bool:
+    return _is_num(t) and abs(t) >= SIGNIFICANCE_T
+
+
+def _join(items: list[str]) -> str:
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def backwards_t(val: dict) -> dict[str, float | None]:
+    """{axis: t} of the backwards pre-trend check (PPG_{y-1} | PPG_{y-2}) per score axis."""
+    return {name: (val.get(key) or {}).get("back_tm1_ppg_t") for name, key in _AXES}
+
+
+def interpret(val: dict) -> dict:
+    """Plain-language reading of the validity results, derived from the numbers.
+
+    The single source for the takeaway and backwards-check wording shown in
+    summary.md and the app, so the text always matches the current figures (a
+    data refresh that changes a result changes the sentence too). Accepts the
+    dict returned by `run()` or loaded from validity.json."""
+    oot = val.get("oot") or {}
+    pre, inc = oot.get("pre_t1_ppg_t"), oot.get("inc_t1_ppg_t")
+    base = "These scores measure how well a club's signings played and held value once signed"
+    if not _is_num(inc):
+        conclusion = ("Not enough consecutive club-seasons to test whether these scores "
+                      "forecast future league results.")
+    elif _is_sig(inc) and inc > 0:
+        conclusion = (f"{base}, and they also forecast extra league-table gains the following "
+                      f"season beyond current form (t = {inc:+.2f}).")
+    elif _is_sig(inc):
+        conclusion = (f"{base}; clubs with higher scores did worse the following season than "
+                      f"their current form implied (t = {inc:+.2f}).")
+    elif _is_sig(pre) and pre > 0:
+        conclusion = (f"{base}. Higher-scoring clubs do finish better the following season "
+                      f"(t = {pre:+.2f} against the pre-window baseline), but no better than their "
+                      f"current-season results already imply (t = {inc:+.2f}).")
+    else:
+        conclusion = (f"{base}; they do not forecast extra league-table gains the following "
+                      f"season beyond current form (t = {inc:+.2f}).")
+
+    back = {n: t for n, t in backwards_t(val).items() if _is_num(t)}
+    failing = [n for n, t in back.items() if _is_sig(t)]
+    passing = [n for n in back if n not in failing]
+    if not back:
+        note = None
+    elif not failing:
+        note = ("No score \"predicts\" the season before the signings arrived, so none of them "
+                "simply tracks the club's form before the window.")
+    else:
+        parts = [
+            (f"the {n} score \"predicts\" the season before the signings arrived (t = {back[n]:+.2f})"
+             if back[n] > 0 else
+             f"the {n} score is negatively related to the season before the signings arrived "
+             f"(t = {back[n]:+.2f})")
+            for n in failing
+        ]
+        note = _join(parts)
+        note = (note[0].upper() + note[1:]
+                + f", so part of {'its' if len(failing) == 1 else 'their'} signal likely reflects "
+                "the club's form before the window rather than recruitment alone.")
+        if passing:
+            note += f" {_join(passing)} {'passes' if len(passing) == 1 else 'pass'}."
+    return {
+        "conclusion": conclusion,
+        "backwards_note": note,
+        "backwards_failing": failing,
+        "significance_t": SIGNIFICANCE_T,
+    }
+
+
 def _ppg_of(st: dict | None) -> float | None:
     if not st or st.get("points") is None or not st.get("played"):
         return None
@@ -274,10 +355,6 @@ def run(ds: Dataset, results: dict | None = None, log=print) -> dict:
     oot_sport = _oot_for(rows, "as_of_sport")
     oot_fin = _oot_for(rows, "as_of_fin")
 
-    conclusion = (
-        "These scores measure how well a club's signings played and held value once signed; "
-        "they do not forecast extra league-table gains in future seasons beyond current form."
-    )
     out = {
         "n": len(rows),
         "corr_recruitment_vs_position": stats.spearman(rec, pos),
@@ -298,9 +375,9 @@ def run(ds: Dataset, results: dict | None = None, log=print) -> dict:
         "oot": oot_comp,
         "oot_sporting": oot_sport,
         "oot_financial": oot_fin,
-        "conclusion": conclusion,
         "data": rows,
     }
+    out.update(interpret(out))
     pl_pre = oot_comp.get("placebo_pre") or {}
     log(f"  validity (in-sample, n={out['n']}): corr(comp,pos)={out['corr_recruitment_vs_position']} "
         f"| pooled β={reg_comp.get('pooled_beta')} (t={reg_comp.get('pooled_t')}), "

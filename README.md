@@ -20,7 +20,7 @@ python run.py validity                                 # recruitment-vs-results 
 
 streamlit run app.py                                   # interactive app (4 views, <0.5s load)
 
-pip install -r requirements-dev.txt && pytest          # 74 unit + integration tests
+pip install -r requirements-dev.txt && pytest          # 88 unit + integration tests
 ```
 
 Tests cover parsing, transliteration & team-aware SofaScore matching, statistics
@@ -61,23 +61,34 @@ windows only (≤2023/24)** sidebar toggle) across four views:
   (Composite, Sporting, Financial, Selling, Loans, Hit Rate), **head-to-head 2D
   signing overlay**, and position/season comparisons.
 
-Needs `data/dataset.pkl` (created by `python run.py collect`; bundled in this repo).
+Needs `data/dataset.pkl` (created by `python run.py collect`; stored in this repo
+via **Git LFS**, so install [Git LFS](https://git-lfs.com) and run `git lfs install`
+once before cloning — a clone without it gets a small pointer file instead, and the
+app and `run.py` will say so and tell you to run `git lfs pull`).
 
 ## Deploy on Streamlit Community Cloud
 
-The repo is deploy-ready — `app.py` at the root, `requirements.txt`, and the
-bundled `data/dataset.pkl` (so no scraping happens in the cloud).
+The repo is deploy-ready — `app.py` at the root, `requirements.txt`, and
+`data/dataset.pkl` in Git LFS (so no scraping happens in the cloud). The heavy
+precomputed exports (`windows.json`, `app_extras.json`) are git-ignored, so a fresh
+deploy runs the analysis once on first load (~15 s locally; slower on shared
+hosts) and caches it.
 
 1. Go to **https://share.streamlit.io** and sign in with GitHub.
 2. **Create app → Deploy a public app from GitHub**.
 3. Repository `arulkannank/football-transfer-window-analyzer`, branch `main`,
    main file `app.py`. (Optional: Advanced settings → Python 3.12.)
 4. **Deploy.** The first build installs the requirements (a few minutes); the app
-   then loads the bundled dataset and runs. You'll get a public
-   `*.streamlit.app` URL.
+   then loads the dataset and runs. You'll get a public `*.streamlit.app` URL.
+5. **Check the data arrived.** If the app shows *"dataset.pkl is a Git LFS
+   pointer"*, the host didn't download the LFS file: the app has the 133-byte
+   pointer rather than the 19 MB dataset.
 
 To refresh the data later: `python run.py collect && python run.py analyze`, then
-commit the updated `data/dataset.pkl` and push — Streamlit redeploys on push.
+commit the updated `data/dataset.pkl` and push — Git LFS uploads the new dataset
+automatically (`git lfs install` sets up the push hook), and Streamlit redeploys on
+push. Each version of the dataset is stored in LFS, and each deploy downloads it,
+which both count toward your GitHub LFS storage and bandwidth allowance.
 
 Scope is set in [config.py](config.py): `LEAGUES`, `SEASONS` (2019/20–2025/26),
 weights and thresholds. The on-disk HTTP cache (`data/cache/`) makes every run
