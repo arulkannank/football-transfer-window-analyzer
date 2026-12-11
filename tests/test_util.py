@@ -33,6 +33,64 @@ def test_parse_mv():
 def test_norm_name_accents():
     assert util.norm_name("Jérémy Doku") == "jeremy doku"
     assert util.norm_name("N'Golo Kanté") == "n golo kante"
+    assert util.norm_name("Łukasz Fabiański") == "lukasz fabianski"
+    assert util.norm_name("Đorđe Petrović") == "dorde petrovic"
+    assert util.norm_name("Martin Ødegaard") == "martin odegaard"
+    assert util.norm_name("Pascal Groß") == "pascal gross"
+
+
+def test_sofa_team_aware_matching():
+    from ftw import sofa
+    idx = sofa.build_rating_index([
+        {"name": "Kim Min-jae", "team": "FC Bayern München", "rating": 7.16, "minutes": 1970},
+        {"name": "Gabriel Magalhães", "team": "Arsenal", "rating": 7.01, "minutes": 3417},
+        {"name": "Gabriel Jesus", "team": "Arsenal", "rating": 7.07, "minutes": 2074},
+        {"name": "Mykhailo Mudryk", "team": "Chelsea", "rating": 6.53, "minutes": 661},
+        {"name": "Max Kilman", "team": "West Ham United", "rating": 6.94, "minutes": 3349},
+        {"name": "Pedro", "team": "AS Roma", "rating": 6.94, "minutes": 1508},
+    ])
+    # reversed order
+    assert sofa.lookup_rating(idx, "Min-jae Kim", "Bayern Munich", tm_minutes=1970) == 7.16
+    # mononym disambiguated by minutes on same team
+    assert sofa.lookup_rating(idx, "Gabriel", "Arsenal FC", tm_minutes=3411) == 7.01
+    # spelling variant / nickname on same team
+    assert sofa.lookup_rating(idx, "Mykhaylo Mudryk", "Chelsea FC", tm_minutes=660) == 6.53
+    assert sofa.lookup_rating(idx, "Maximilian Kilman", "West Ham United", tm_minutes=3349) == 6.94
+    # NEVER cross-team surname false match (João Pedro Cagliari -> Pedro Roma)
+    assert sofa.lookup_rating(idx, "João Pedro", "Cagliari Calcio", tm_minutes=2500) is None
+
+
+def test_tm_duplicate_pid_prefers_permanent_over_end_of_loan():
+    from bs4 import BeautifulSoup
+    html = """
+    <table class="items">
+      <thead><tr><th></th><th>Player</th><th>Age</th><th>Left</th><th>Market value</th><th>Fee</th></tr></thead>
+      <tbody>
+        <tr>
+          <td></td>
+          <td><table class="inline-table"><tr><td class="hauptlink"><a href="/p/profil/spieler/999">Casadei</a></td></tr><tr><td>Central Midfield</td></tr></table></td>
+          <td>20</td>
+          <td><a href="/c/startseite/verein/515" title="Without ClubWithout Club"></a><a href="/c/startseite/verein/515" title="Without Club">Without Club</a></td>
+          <td>€10.00m</td>
+          <td>End of loan31/05/2023</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td><table class="inline-table"><tr><td class="hauptlink"><a href="/p/profil/spieler/999">Casadei</a></td></tr><tr><td>Central Midfield</td></tr></table></td>
+          <td>20</td>
+          <td><a href="/inter/startseite/verein/46" title="Inter"></a><a href="/inter/startseite/verein/46" title="Inter">Inter</a></td>
+          <td>€10.00m</td>
+          <td>€14.86m</td>
+        </tr>
+      </tbody>
+    </table>
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    rows = tm._transfer_rows(soup.select_one("table"), "GB1", 2022, incoming=True)
+    assert len(rows) == 1
+    assert rows[0]["fee"]["eur"] == 14_860_000
+    assert rows[0]["fee"]["loan"] is False
+    assert rows[0]["counterpart_club_name"] == "Inter"
 
 
 def test_window_of():

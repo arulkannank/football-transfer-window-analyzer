@@ -52,3 +52,12 @@ def test_ols_cluster_recovers_slope():
 def test_demean_by():
     out = stats.demean_by([1, 3, 10, 14], ["a", "a", "b", "b"])
     assert list(out) == [-1.0, 1.0, -2.0, 2.0]
+
+
+def test_effective_n():
+    # Equal weights -> N_eff == N regardless of weight scale
+    assert stats.effective_n([2.0, 2.0, 2.0, 2.0]) == 4.0
+    assert stats.effective_n([5.0, 5.0, 5.0, 5.0]) == 4.0
+    # Unequal weights -> N_eff < N
+    assert 1.0 < stats.effective_n([10.0, 1.0, 1.0]) < 3.0
+    assert stats.effective_n([]) == 0.0

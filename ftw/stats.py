@@ -43,6 +43,17 @@ def estimate_shrinkage_k(groups: list, default: float = 20.0,
     return float(min(hi, max(lo, within / between)))
 
 
+def effective_n(weights) -> float:
+    """Kish effective sample size (sum w)^2 / sum(w^2), matching unweighted k units."""
+    w = np.asarray(weights, float)
+    w = w[w > 0]
+    if w.size == 0:
+        return 0.0
+    s = float(w.sum())
+    sq = float((w * w).sum())
+    return (s * s / sq) if sq > 0 else 0.0
+
+
 def shrink(raw, weight: float, prior, k: float):
     """Pull `raw` toward `prior` by k pseudo-observations."""
     if raw is None or prior is None:
@@ -52,29 +63,61 @@ def shrink(raw, weight: float, prior, k: float):
 
 def bootstrap_club_intervals(arrays: dict, weights: dict, club_prior: dict,
                              k: float, eligible: set, B: int = 300,
-                             seed: int = 0) -> dict:
-    """Per-club 95% CI on the shrunk rating + rank CI among `eligible` clubs.
+                             seed: int = 0, club_league: dict | None = None,
+                             club_seasons: dict | None = None) -> dict:
+    """Per-club 95% CI on the shrunk rating + global, excess & within-league rank CIs.
 
-    Resamples each club's signings with replacement; deterministic (seeded) so
-    results are cache-stable.
-    """
+    Uses season-block cluster resampling when `club_seasons` is supplied (resampling
+    whole club-seasons with replacement when >=2 seasons exist, respecting within-window
+    correlation from managerial churn or relegation), falling back to signing-level
+    resampling for 1-season clubs. Uses Kish effective sample size for EB shrinkage."""
     rng = np.random.default_rng(seed)
     clubs = list(arrays)
     boot = {c: np.empty(B) for c in clubs}
     elig = [c for c in eligible if c in arrays]
     ranks = {c: np.empty(B) for c in elig}
+    excess_ranks = {c: np.empty(B) for c in elig}
+    by_lg: dict[str, list[str]] = {}
+    if club_league:
+        for c in elig:
+            lg = club_league.get(c)
+            if lg:
+                by_lg.setdefault(lg, []).append(c)
+    lg_ranks = {c: np.empty(B) for c in elig if club_league and club_league.get(c)}
+
+    # Pre-build per-club season index blocks for fast vectorized resampling
+    blocks: dict[str, list[np.ndarray]] = {}
+    if club_seasons:
+        for c in clubs:
+            ss = club_seasons.get(c)
+            if ss is not None and len(ss) == len(arrays[c]):
+                uniq_s = np.unique(ss)
+                if len(uniq_s) >= 2:
+                    blocks[c] = [np.flatnonzero(ss == s) for s in uniq_s]
+
     for b in range(B):
         shr = {}
         for c in clubs:
             a, w = arrays[c], weights[c]
-            idx = rng.integers(0, len(a), len(a))
+            blks = blocks.get(c)
+            if blks:
+                picks = rng.integers(0, len(blks), len(blks))
+                idx = np.concatenate([blks[p] for p in picks])
+            else:
+                idx = rng.integers(0, len(a), len(a))
             wa = w[idx]
-            tot = wa.sum()
+            tot = float(wa.sum())
             raw = float((a[idx] * wa).sum() / tot) if tot else 0.0
-            shr[c] = (tot * raw + k * club_prior[c]) / (tot + k)
+            neff = effective_n(wa)
+            shr[c] = (neff * raw + k * club_prior[c]) / (neff + k) if (neff + k) > 0 else raw
             boot[c][b] = shr[c]
         for rank, c in enumerate(sorted(elig, key=lambda c: -shr[c]), 1):
             ranks[c][b] = rank
+        for rank, c in enumerate(sorted(elig, key=lambda c: -(shr[c] - club_prior[c])), 1):
+            excess_ranks[c][b] = rank
+        for lg_clubs in by_lg.values():
+            for rank, c in enumerate(sorted(lg_clubs, key=lambda c: -shr[c]), 1):
+                lg_ranks[c][b] = rank
     out = {}
     for c in clubs:
         lo, hi = np.percentile(boot[c], [2.5, 97.5])
@@ -82,6 +125,11 @@ def bootstrap_club_intervals(arrays: dict, weights: dict, club_prior: dict,
         if c in ranks:
             rlo, rhi = np.percentile(ranks[c], [2.5, 97.5])
             out[c]["rank_lo"], out[c]["rank_hi"] = int(round(rlo)), int(round(rhi))
+            elo, ehi = np.percentile(excess_ranks[c], [2.5, 97.5])
+            out[c]["excess_rank_lo"], out[c]["excess_rank_hi"] = int(round(elo)), int(round(ehi))
+        if c in lg_ranks:
+            lrlo, lrhi = np.percentile(lg_ranks[c], [2.5, 97.5])
+            out[c]["league_rank_lo"], out[c]["league_rank_hi"] = int(round(lrlo)), int(round(lrhi))
     return out
 
 

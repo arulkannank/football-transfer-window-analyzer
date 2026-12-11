@@ -54,3 +54,35 @@ def test_above_average_incumbent_for_gk():
     flags = problems.detect(ds, c, 2021)
     # the keeper (7.2) beats the league GK avg (6.8) -> slot is covered
     assert flags["GK"].has_above_avg_incumbent is True
+
+
+def test_formation_inference_352_does_not_flag_wingers():
+    """A 3-5-2 team (Inter-style: 3 CBs, 2 CFs, 0 LW/RW) should infer 3-5-2 and
+    NOT flag LW/RW as problems."""
+    ds = Dataset(seasons=[2024])
+    c = "46"
+    ds.club_name[c] = "Inter Milan"
+    ds.club_league[(c, 2023)] = "IT1"
+    ds.club_league[(c, 2024)] = "IT1"
+    ds.matches[(c, 2023)] = 38
+    ds.rosters[(c, 2023)] = [
+        player("g1", "Sommer", "Goalkeeper", 3300, c, 2023, league="IT1"),
+        player("rb1", "Dumfries", "Right-Back", 2900, c, 2023, league="IT1"),
+        player("lb1", "Dimarco", "Left-Back", 2800, c, 2023, league="IT1"),
+        player("cb1", "Bastoni", "Centre-Back", 2900, c, 2023, league="IT1"),
+        player("cb2", "Acerbi", "Centre-Back", 2800, c, 2023, league="IT1"),
+        player("cb3", "Pavard", "Centre-Back", 2600, c, 2023, league="IT1"),
+        player("m1", "Barella", "Central Midfield", 3000, c, 2023, league="IT1"),
+        player("m2", "Calhanoglu", "Defensive Midfield", 2900, c, 2023, league="IT1"),
+        player("m3", "Mkhitaryan", "Central Midfield", 2900, c, 2023, league="IT1"),
+        player("f1", "Lautaro", "Centre-Forward", 3000, c, 2023, league="IT1"),
+        player("f2", "Thuram", "Centre-Forward", 2900, c, 2023, league="IT1"),
+    ]
+    form, req = problems.infer_formation(ds, c, 2023, "IT1")
+    assert form == "3-5-2"
+    assert req["CB"] == 3 and req["CF"] == 2 and req["LW"] == 0 and req["RW"] == 0
+    flags = problems.detect(ds, c, 2024)
+    assert flags["LW"].is_problem is False
+    assert flags["RW"].is_problem is False
+    assert flags["CB"].required == 3
+    assert flags["CB"].is_problem is False

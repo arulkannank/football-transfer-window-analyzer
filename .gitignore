@@ -9,8 +9,9 @@ venv/
 # Scraper HTTP cache: large (~130 MB) and fully regenerable
 data/cache/
 
-# Heavy nested export (regenerate with `python run.py analyze`)
+# Heavy nested exports (regenerate with `python run.py analyze`)
 data/output/windows.json
+data/output/app_extras.json
 data/*.tmp
 
 # OS / editor

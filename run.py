@@ -51,6 +51,19 @@ def cmd_collect(args):
     collect.build_dataset(leagues, workers=args.workers)
 
 
+def cmd_enrich(args):
+    ds = collect.load_dataset()
+    if ds is None:
+        print("No dataset found — run `python run.py collect` first.")
+        return
+    collect.enrich_dataset(
+        ds, workers=args.workers,
+        allcomp=not args.skip_allcomp,
+        dates=not args.skip_dates,
+        injuries=not args.skip_injuries,
+    )
+
+
 def cmd_analyze(args):
     ds = collect.load_dataset()
     if ds is None:
@@ -58,8 +71,8 @@ def cmd_analyze(args):
         return
     t0 = time.time()
     results = analyze_mod.analyze(ds)
-    report.write_all(ds, results)
-    _write_validity(ds, results)
+    val = _write_validity(ds, results)
+    report.write_all(ds, results, validity=val)
     print(f"Wrote data/output/ in {time.time()-t0:.1f}s. "
           f"Overall mean rating: {results['rollups']['overall_rating']}/10")
 
@@ -68,8 +81,8 @@ def cmd_all(args):
     leagues = _leagues(args.leagues)
     ds = collect.build_dataset(leagues, workers=args.workers)
     results = analyze_mod.analyze(ds)
-    report.write_all(ds, results)
-    _write_validity(ds, results)
+    val = _write_validity(ds, results)
+    report.write_all(ds, results, validity=val)
     print(f"Done. Overall mean rating: {results['rollups']['overall_rating']}/10")
 
 
@@ -103,11 +116,16 @@ def main():
         sp = sub.add_parser(name)
         sp.add_argument("--leagues", help="comma-separated codes (default: all)")
         sp.add_argument("--workers", type=int, default=6)
+    ep = sub.add_parser("enrich")
+    ep.add_argument("--workers", type=int, default=6)
+    ep.add_argument("--skip-allcomp", action="store_true")
+    ep.add_argument("--skip-dates", action="store_true")
+    ep.add_argument("--skip-injuries", action="store_true")
     sub.add_parser("analyze")
     sub.add_parser("sensitivity")
     sub.add_parser("validity")
     args = p.parse_args()
-    {"collect": cmd_collect, "analyze": cmd_analyze, "all": cmd_all,
+    {"collect": cmd_collect, "enrich": cmd_enrich, "analyze": cmd_analyze, "all": cmd_all,
      "sensitivity": cmd_sensitivity, "validity": cmd_validity}[args.cmd](args)
 
 

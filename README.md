@@ -13,34 +13,53 @@ pip install -r requirements.txt                        # curl_cffi bypasses TLS 
 python run.py all                                      # scrape everything + score (long!)
 # or split the steps:
 python run.py collect --leagues GB1 --workers 6        # scrape one league -> data/dataset.pkl
+python run.py enrich  --workers 8                      # add all-comp mins, winter dates & injury history
 python run.py analyze                                  # score + write data/output/
 python run.py sensitivity                              # threshold robustness -> sensitivity.md
 python run.py validity                                 # recruitment-vs-results correlation
 
-streamlit run app.py                                   # interactive app (3 views)
+streamlit run app.py                                   # interactive app (4 views, <0.5s load)
 
-pip install -r requirements-dev.txt && pytest          # 37 unit + integration tests
+pip install -r requirements-dev.txt && pytest          # 74 unit + integration tests
 ```
 
-Tests cover parsing, the statistics helpers, the scoring rubric (sold/not-sold,
-redistribution, post-sale spell bounding), classification, problem detection, and
-an end-to-end synthetic run; they run in CI on every push.
+Tests cover parsing, transliteration & team-aware SofaScore matching, statistics
+helpers (including season-block cluster bootstrap), the Dual-Axis scoring rubric
+(monotonicity, zero minutes coupling in Financial ROI, position-specific
+age-depreciation curves, Bosman contract amortization, league-relative fee
+floors, date-bounded winter injuries, same-window buy-and-flips, unknown-fee
+safeguards, minutes rating shrinkage, prime flop-loan penalties), formation
+inference, loan-to-permanent stitching, standalone incoming loans, outbound
+sales & Bosman leakage, classification, and end-to-end synthetic runs; they run
+in CI on every push.
 
 ## Streamlit app (`app.py`)
 
-`streamlit run app.py` opens an interactive app with three views (sidebar):
+`streamlit run app.py` opens an interactive app (loading precomputed outputs in
+`< 0.5s`, with URL deep-linking `?view=...&club=...` and a global **Mature
+windows only (≤2023/24)** sidebar toggle) across four views:
 
-- **🏟️ Club report** — average transfer rating (league rank + vs-league delta),
-  **best/worst signing & window**, spend/recouped/net spend, and tabs for overview
-  charts, the full **signings** table (with sub-score breakdown + fee-confidence),
-  **windows** (raw + shrunk + problem resolution), **trading** P&L, **squad
-  problems**, and **by-position** rating/spend.
-- **🏆 League leaderboard** — clubs ranked by shrunk rating, with a **Combined**
-  (single cross-league table) or **By league** (each league ranked separately)
-  layout, plus **market-efficiency-by-position** (fee vs market value, rating per
-  €10m) and an **external-validity** scatter (recruitment vs league finish).
-- **⚖️ Compare clubs** — pick 2–4 clubs and compare metrics, rating-by-position,
-  and rating-by-season side by side.
+- **🏟️ Club report** — Dual-Axis headline KPIs (**Composite** with **±vs League**
+  delta, **Sporting Impact**, **Financial ROI**, **Selling Execution**,
+  **Net Value Created**, **Total Window Score**), best/worst signing & window
+  cards, auto-generated recruitment & selling report, **2D signing map**,
+  signings table with **Cum. WAR**, spell status & **row-click Player Spell
+  Timeline drill-down**, windows table, **Outbound Sales & Bosman Leakage** tab,
+  **Standalone Loans** tab, squad problems, and by-position breakdowns.
+- **🔎 Deal & Window Explorer** — instant cross-league search & filter across
+  all permanent signings (by player/club name, league, position, age, fee,
+  min seasons, or deal status, with row-click Spell Timeline), a pan-European
+  **Best & Worst Windows** leaderboard (`±vs League` or raw shrunk), standalone
+  loans finder, and outbound sales / prime Bosman leaks explorer.
+- **🏆 League leaderboard** — interactive **2D Club Recruitment Quadrant**
+  (**Within-League Excess** or raw shrunk), axis-selectable rankings
+  (Composite / Sporting / Financial / Selling / Total Window), Combined or
+  By-league layout with **season-block bootstrap rank CIs**, Outbound Selling &
+  Prime Bosman Leaks charts, market efficiency by position, and **in-sample +
+  strict (`≤ y`, zero-leakage) out-of-time external validity** with scatter toggle.
+- **⚖️ Compare clubs** — pick 2–4 clubs for a 6-dimension side-by-side profile
+  (Composite, Sporting, Financial, Selling, Loans, Hit Rate), **head-to-head 2D
+  signing overlay**, and position/season comparisons.
 
 Needs `data/dataset.pkl` (created by `python run.py collect`; bundled in this repo).
 
@@ -68,13 +87,15 @@ resumable — only cache misses hit the network.
 
 | File | Contents |
 |---|---|
-| `windows.csv` | one row per club-season-window: rating, problems, resolution, grade |
-| `signings.csv` | one row per scored transfer with the full sub-score breakdown |
-| `windows.json` | the same, nested, with per-season evaluations |
-| `rollups.json` | overall / by-league / by-club / by-club-season ratings + by-position market efficiency |
-| `summary.md` | best/worst windows, league averages, standout signings |
-| `validity.json` | recruitment-vs-results correlations + scatter data |
-| `sensitivity.md` | rank stability when the rubric's thresholds are perturbed |
+| `windows.csv` | one row per club-season-window: buying, outbound sales, problems, resolution, grade |
+| `signings.csv` | one row per scored permanent transfer with Cum. WAR, spell status & sub-scores |
+| `loans.csv` | one row per standalone incoming loan (Sporting Impact + Loan-Fee Efficiency) |
+| `outbound_sales.csv` | per-club outbound sale execution, premium vs MV, academy sales & Bosman leakage |
+| `windows.json` | full nested windows + per-season evaluations (for timeline drill-downs) |
+| `rollups.json` | overall / by-league / by-club (incl. within-league excess, mature, selling & loans) |
+| `summary.md` | pan-European excess leaderboard, top sellers, mature windows, cornerstones & loans |
+| `validity.json` | correlations, clustered OLS, club FE, `t+1/t+2/t+3` PPG & permutation placebo test |
+| `sensitivity.md` | rank stability across 22 structural & threshold perturbations (global & excess) |
 
 ## How it works
 
@@ -87,132 +108,84 @@ resumable — only cache misses hit the network.
 - **SofaScore** season statistics → per-player average rating; minutes-weighted
   league averages per position group are derived from matched players.
 
-### Problem-position detection (diagnosed on the *previous* season)
-A position group is **flagged** when no single player reached
-`STARTER_MINUTES_SHARE` (65%) of the club's available league minutes. Three
-validation layers raise severity / confirm it:
-1. **rating** — the group's avg rating trails the league avg for that position;
-2. **value** — the group's total market value fell > `DECLINING_VALUE_PCT` YoY;
-3. **age** — the most-used player in the group is older than 33 (lightest weight).
+### Formation-aware problem detection (`ftw/problems.py`, diagnosed on *Y−1*)
+Each club's primary formation (`4-3-3`, `4-4-2`, `4-3-1-2`, `3-5-2`, `3-4-2-1`) is
+inferred from its prior-season minutes by slot so 3-at-the-back teams (e.g.
+Inter, Atalanta, Leverkusen) aren't falsely flagged for lacking wingers. Only
+slots required by that formation are **flagged** when fewer than the required
+starters reached `STARTER_MINUTES_SHARE` (65%). Three validation layers confirm
+severity: below-league-avg rating, YoY group market-value decline (`> 10%`), or
+key player age `> 33`.
 
-### Transfer classification
-Labels (a signing can have several): `addresses_problem`, `improves_problem`
-(weaker-than-average position), `replaces_sold` (same group as a player sold),
-`significant_outlay` (> 1.25× the club's average spend/transfer), `rotation_option`
-(> 26 y/o, non-problem area, < 0.5× avg spend). The **rubric bucket** is
-*starter-type* (weight **2**) unless the signing is a clear low-investment depth
-buy, which is *rotation-type* (weight **1**).
+### Dual-Axis per-transfer scoring (`ftw/scoring.py` & `ftw/baselines.py`)
+Every permanent transfer — including **loan-to-permanent** deals stitched across
+their combined fee and loan + permanent spell — is scored on **one unified,
+strictly monotonic 0–10 scale** across two orthogonal axes (club-level `r ≈ 0.16`):
 
-### Per-transfer score (/10)
-Evaluated for every season the player is at the club, then averaged.
+1. **Sporting Impact (0–10, fee-blind):** per-season blend of **availability**
+   (using **all-competitions minutes** vs 75% of all-comp club matches when
+   enriched via `run.py enrich`, or 85% of league minutes otherwise; exact
+   winter transfer dates when enriched; **50% partial injury relief** floored at
+   50% denominator + **fit-weighted multi-season averaging** so a single freak
+   ACL year doesn't tank a 5-year iron-man spell while chronically injured flops
+   still score low) and within-`(league, season, slot)` **SofaScore z-score**
+   quality (`−2σ → 0`, `+1.5σ → 1`).
+2. **Pure Financial ROI (0–10, zero minutes coupling):** adjusted for empirical
+   **position-specific age-depreciation curves** (`GK/DEF/MID/ATT`), elapsed
+   calendar years, **macro MV shocks** (e.g. April 2020 COVID cut),
+   **league-relative cost floor** (`35%` of league median fee, €300k–€3.0m, plus
+   `55%` MV implicit cost floor for frees), and **contract-amortised Bosman free
+   exits**:
+   - **Asset return (50%)**: sale fee or residual MV vs. age-expected book cost
+     (known fees only; undisclosed fees never double-count MV).
+   - **MV trajectory (30%)**: end value vs. age-expected MV from club entry.
+   - **Purchase efficiency (20%)**: fee paid vs. Transfermarkt MV at signing
+     (±40% span; frees = 0.85).
+3. **Composite (0–10):** `60% Sporting + 40% Financial` (`75/25` when purchase
+   fee is undisclosed).
 
-**Starter — if eventually sold:** minutes 6 · profit/loss 2 · rating-improvement 1
-· market-efficiency 0.5 · market-value-growth 0.5.
-**Starter — if not sold:** the 2 profit/loss points are redistributed exactly as
-specified → minutes 6.5 · rating 1.5 · mv-growth 1.5 · efficiency 0.5.
+### Aggregation, strategy & statistical treatment (`ftw/stats.py`, scipy-free)
+- **Ex-ante investment weighting.** Signings are weighted by
+  `clip(√(cost ÷ league_median_fee), 0.5, 3.5)`, fixed strictly *before* kick-off
+  (no outcome-conditioned weighting or outcome-conditioned dropping of cheap flops).
+- **Window Strategy separated from recruitment quality.** Window `Composite`,
+  `Sporting`, and `Financial` averages remain pure; formation-aware
+  `problem_resolution` (and chronic penalties) enter the separate `window_grade`
+  (`75% Composite + 25% Problem Resolution`).
+- **Empirical-Bayes shrinkage.** Within-league variance components estimate `k`
+  separately for Composite, Sporting, Financial, and Outbound Selling, applied
+  using **Kish effective sample size** (`summary.md` reports exact live values
+  on every run so docs never drift).
+- **Bootstrap intervals.** Season-block cluster bootstrap 95% CIs on club
+  Composite ratings plus overall, **within-league-excess**, and within-league
+  rank intervals.
+- **External validity (`python run.py validity`):** reports **in-sample**
+  associations (club-clustered OLS and within-club fixed effects), **strict
+  out-of-time** regressions where every signing is re-scored using *only*
+  information available up to season `y` (both vs `PPG_(y-1)` and incrementally
+  above `PPG_y`), a **backwards pre-trend check** (predicting pre-arrival
+  `PPG_(y-1)` controlling for `PPG_(y-2)`), and a within-`(league, season)`
+  permutation placebo test. Plain takeaway: the scores measure how well a club's
+  signings played and held value once signed, rather than forecasting extra
+  future league-table gains beyond current form. Exact figures are auto-generated
+  into [`data/output/summary.md`](data/output/summary.md).
+- **Sensitivity & structural ablation (`python run.py sensitivity`):** perturbs
+  structural weights and calibration spans across global and within-league
+  excess rankings (written to [`data/output/sensitivity.md`](data/output/sensitivity.md)).
 
-- **Minutes**: ≥ 90% of available minutes → full; linear below (rotation: ≥ 40%).
-- **Profit/Loss** (at sale): sold for ≥ 2.5× cost → full 2/2, linear down through
-  break-even (can go negative); 5× / 10× add a +0.25 / +0.5 bonus (rotation: ≥ 1×
-  cost → full, proportional below).
-- **Rating improvement**: player's season rating − league average for the position;
-  +1.0 → full (rotation: ≥ 0 → full), proportional/negative below.
-- **Market efficiency**: discount/premium vs market value at purchase (and sale);
-  bought ≥ 30% below value → full, paying ≥ 30% over → −full.
-- **Market-value growth**: MV at end of each season vs MV at purchase, same
-  2.5×/5×/10× structure as profit/loss (rotation: maintained value → full).
-
-Missing components (e.g. no rating match) are dropped and their weight is
-redistributed proportionally, so a player isn't penalised for missing data.
-
-### Aggregation
-Window rating = weighted mean of its signings (starter ×2, rotation ×1). A
-secondary `window_grade` blends recruitment with problem-resolution
-(`META_*` weights + a chronic-problem penalty for problems left unaddressed across
-consecutive windows). Ratings roll up to club-season, club and league.
-
-### Statistical treatment (`ftw/stats.py`, scipy-free)
-- **Empirical-Bayes shrinkage.** The shrinkage strength `k` is *estimated* from
-  variance components (k = within-club ÷ between-club variance ≈ 32, not a guess);
-  club ratings shrink toward the league mean and windows toward their club's
-  (already-shrunk) level — hierarchical partial pooling. The data say club identity
-  explains only ~3% of signing-to-signing variance, so most leaderboard gaps are noise.
-- **Bootstrap intervals.** 95% CIs on club ratings and **rank intervals** (the top
-  club's rank CI can span ~1–40) — a built-in humility check against the winner's curse.
-- **Two-part read.** Because the score is zero-inflated/bimodal, the app reports a
-  **hit rate** (share of signings ≥5/10) and **median** alongside the mean.
-- **Fee confidence.** Undisclosed-fee signings (P&L on a market-value proxy) are flagged.
-- **External validity** (`python run.py validity`): league position regressed on
-  recruitment rating controlling for spend + prior position, **cluster-robust** by club,
-  plus a **club-fixed-effects** version (β ≈ −0.3, t ≈ −3 → in years a club recruits
-  better than its own norm it finishes significantly higher).
-- **Sensitivity** (`python run.py sensitivity`): rankings are robust to the rubric's
-  thresholds (Spearman ρ 0.94–1.00).
-
-## Interpretation decisions (tunable)
-
-The brief left several choices open; these are the defaults chosen, all easy to
-change in `config.py` / the scoring module:
-
-- **Minutes denominator** = each club's *actual* league matches × 90 (handles
-  COVID-curtailed 2019/20 and Ligue 1's 20→18 resize), not a fixed 38/34.
-- **"Available minutes"** counts **league** minutes only (cleanest denominator).
-  A **winter joiner / winter sale** only had ~half the season available, so its
-  joining/exit season's denominator is pro-rated (`WINTER_AVAILABLE_FRACTION`).
-- **Rotation → starter promotion**: a rotation buy is reclassified starter-type
-  (×2 weight, starter rubric) when its realised role shows it became a regular —
-  it plays >70% of minutes, its market value surges ≥ 1.75× purchase, or it fills
-  the slot of a sold regular with no separate replacement signed.
-- **Starter → squad demotion** (symmetric): the intent labels (`improves_problem`
-  = any below-average slot, `addresses_problem`, `replaces_sold`) are broad, so a
-  signing that never reached `DEMOTE_MINUTES_SHARE` (50%) of minutes is reclassified
-  rotation by realised role — unless it was a significant outlay, which stays a
-  starter so its failure is fully penalised. (Starter share ≈ 95% → 73%.)
-- **Rating baseline for "improvement"** = the league's minutes-weighted average
-  rating that season **over actual starters** (players past the 65% minutes bar)
-  in that slot — a higher, more discriminating bar than averaging every squad player.
-- **Small samples are shrunk**: window/club ratings are pulled toward the league
-  mean by `SHRINKAGE_K` pseudo-observations, so a one-signing window can't swing to
-  0 or 10 on a single player.
-- **Undisclosed fees (~25%)** fall back to a market-value proxy for P&L/efficiency
-  and are flagged `fee_confidence = estimated`.
-- **Market efficiency cutoff** = ±30% vs market value for full ±credit.
-- **Average spend per transfer** = club's total fees ÷ number of incoming
-  transfers (frees count as €0), over the whole period.
-- **Expensive buys are never rotation**: a transfer ≥ `ROTATION_MAX_SPEND_RATIO`
-  (1.2×) the club's average spend is always classified starter-type, even into a
-  well-covered slot — the outlay signals starter intent.
-- The app's **"ℹ️ Column guide"** expander explains every column and metric.
-- **All loan deals**, **players under 18**, **youth promotions**, and **internal
-  promotions from a club's own reserve/academy** (e.g. Real Madrid Castilla, FC
-  Barcelona Atlètic — detected from the from-club name) are excluded from scoring.
-- **Positions** come from Transfermarkt's main-position field, which is occasionally
-  stale (e.g. Matheus Nunes is logged as a right-back though he's a midfielder);
-  `config.POSITION_OVERRIDES` corrects known cases by player id.
-- **Chronic penalty**: a window loses `CHRONIC_RATING_PENALTY` (0.75) from its rating
-  for each validated problem position it leaves unaddressed for ≥2 consecutive
-  windows (the club keeps failing to fix a long-standing weakness).
-- **Insignificant buys are dropped**: a signing for < 0.2× the club's average
-  spend who also played < 10% of available minutes over his spell is treated as
-  squad-filler noise and excluded.
-- **Unrated signings are dropped**: a signing with no SofaScore rating in any spell
-  season is excluded entirely (rather than redistributing the rating component).
-- **Longevity weighting**: a transfer that was a regular (≥ 40% of minutes) for
-  several seasons carries more weight in the club/window/league aggregates than a
-  one-season success — ×1 for one good season up to ×2.5 for four (on top of the
-  starter ×2 / rotation ×1 base). The per-transfer /10 score is unchanged.
-- **Value weighting**: a `value_multiplier` (up to ×2) amplifies **cheap successes**
-  and **expensive flops** — fee judged vs a blend of the club's and league's average
-  spend, success/flop vs the league average rating — so finding gems rewards a club
-  and overpaying for flops penalises it.
-- The Club view shows a dense auto-generated **Recruitment report** (strengths &
-  weaknesses): best/worst positions vs league, value-finding vs costly flops,
-  trading profit/loss, chronic unaddressed problems, and consistency.
-- **Cost basis** for profit/loss = the transfer fee; if undisclosed, the market
-  value at purchase is used as a proxy — **except** for a player who was already in
-  the club's squad in an earlier season (academy graduate, or bought before the data
-  window): his arrival value is unreliable, so the purchase price is treated as
-  unknown and P&L is redistributed rather than assuming he was bought for €0.
-- A club **relegated out of the top-7** loses data coverage; that player's spell is
-  evaluated only over the seasons we can see.
-```
+### Exclusions & matching hygiene
+- **Ex-ante exclusions only:** under-18s, own-academy/reserve promotions
+  (matched strictly on whole-token reserve markers, suffix-only B-team tokens,
+  and rival-disambiguator parity so cross-city and senior clubs like
+  `Real Madrid Castilla ↔ Atlético de Madrid`, `Atlético Madrid B ↔ Real Madrid`,
+  `Barcelona ↔ RCD Espanyol Barcelona`, or `Fortuna Köln ↔ 1.FC Köln` never
+  collide), undocumented ghost rows with neither fee nor MV+selling club, and unknown-fee re-registrations of prior senior roster
+  players. Standalone incoming loans are evaluated on their own dedicated track
+  (`loans.csv`). Cheap flops and 0-minute signings are **retained** at their low
+  ex-ante weight (`0.5`).
+- **SofaScore matching (`ftw/sofa.py`):** transliterates non-NFKD characters
+  (`ł, đ, ø, ß, æ, œ, ı`) and uses single-team club resolution + team-scoped
+  matching (`99.4%` player-season match rate, `99.6%` minutes-weighted).
+- **Releases (`Without Club` / `Retired`)** end the player's spell cleanly with
+  €0 realized end value (for both paid and free signings) without being counted
+  as market sales.

@@ -57,8 +57,30 @@ def test_replaces_sold_is_starter():
     assert sg.is_starter_signing                   # a replacement is starter-type
 
 
-def test_age_boundary_24_not_rotation_option():
-    sg = signing(fee=5_000_000, age=24)            # exactly 24 -> not >24
+def test_age_boundary_24_gets_depth_prospect_not_rotation_option():
+    sg = signing(fee=5_000_000, age=24)            # exactly 24 -> cheap young depth prospect
     classify.classify(sg, {"CF": flag()}, AVG, {})
     assert "rotation_option" not in sg.classification
-    assert not sg.is_starter_signing               # still rotation via cheap branch
+    assert "depth_prospect" in sg.classification
+    assert not sg.is_starter_signing               # non-problem cheap depth is rotation, not starter
+
+
+def test_compute_avg_spend_excludes_loans():
+    from ftw.dataset import Dataset
+    ds = Dataset(seasons=[2022])
+    ds.club_name["100"] = "TestFC"
+    ds.transfers[("100", 2022, "summer")] = {
+        "arrivals": [
+            {"pid": "1", "age": 24, "counterpart_club_name": "Other FC",
+             "fee": {"eur": 20_000_000, "known": True, "loan": False, "free": False}},
+            {"pid": "2", "age": 24, "counterpart_club_name": "Other FC",
+             "fee": {"eur": 0, "known": True, "loan": True, "free": False}},
+            {"pid": "3", "age": 24, "counterpart_club_name": "Other FC",
+             "fee": {"eur": 0, "known": True, "loan": True, "free": False}},
+            {"pid": "4", "age": 19, "counterpart_club_name": "TestFC Primavera",
+             "fee": {"eur": 0, "known": True, "loan": False, "free": True}},
+        ],
+        "departures": [],
+    }
+    avg = classify.compute_avg_spend(ds)
+    assert avg["100"] == 20_000_000.0              # loans & internal academy do not dilute avg

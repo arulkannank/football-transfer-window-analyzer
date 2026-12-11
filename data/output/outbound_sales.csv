@@ -1,0 +1,191 @@
+league,club,n_sales,sales_revenue_m,sale_premium_pct,academy_sales_m,n_bosman_leaks,bosman_leakage_m,selling_score,selling_score_shrunk,selling_excess
+Liga Portugal,Casa Pia AC,13,29.0,136.5,12.2,1,4.0,7.788,5.941,0.955
+Liga Portugal,FC Famalicão,16,115.3,65.1,21.6,3,8.0,6.762,5.675,0.689
+Serie A,Genoa CFC,37,286.4,45.8,111.5,1,3.0,6.249,5.595,0.756
+Liga Portugal,CF Estrela Amadora,12,20.4,68.4,8.8,0,0.0,6.914,5.584,0.598
+Liga Portugal,FC Arouca,9,36.5,50.7,8.5,2,4.5,7.154,5.566,0.58
+Liga Portugal,GD Chaves,4,5.2,126.4,2.0,0,0.0,8.856,5.55,0.564
+Serie A,Parma Calcio 1913,25,118.5,39.1,34.3,1,2.5,6.257,5.476,0.637
+Liga Portugal,GD Estoril Praia,15,33.9,30.0,18.6,1,2.0,6.286,5.459,0.473
+Premier League,Aston Villa,25,525.6,28.1,147.7,6,28.7,6.035,5.447,0.508
+Ligue 1,AS Saint-Étienne,11,105.0,103.9,90.8,2,4.4,7.645,5.447,0.76
+Liga Portugal,Portimonense SAD,13,36.7,42.8,5.0,0,0.0,6.467,5.438,0.452
+Premier League,Burnley FC,9,91.0,88.3,3.9,5,44.5,6.551,5.427,0.488
+Premier League,Ipswich Town,3,2.4,119.5,1.6,0,0.0,8.338,5.339,0.4
+Premier League,Nottingham Forest,21,288.7,29.0,58.6,4,17.0,5.819,5.322,0.383
+Premier League,Newcastle United,13,349.3,26.7,42.0,4,12.0,6.021,5.266,0.327
+Premier League,Wolverhampton Wanderers,36,705.2,18.2,101.3,4,22.0,5.503,5.263,0.324
+Serie A,FC Empoli,27,134.6,9.2,84.5,1,2.5,5.707,5.252,0.413
+Serie A,Atalanta BC,63,786.3,12.5,211.6,0,0.0,5.419,5.231,0.392
+Premier League,Sunderland AFC,5,56.1,30.5,51.0,0,0.0,6.668,5.217,0.278
+Premier League,Leicester City,10,273.9,39.4,97.5,2,14.0,5.991,5.216,0.277
+Liga Portugal,FC Alverca,2,7.7,170.2,0.0,0,0.0,8.538,5.196,0.21
+Premier League,AFC Bournemouth,16,410.0,26.4,12.2,4,46.0,5.606,5.193,0.254
+Liga Portugal,Sporting CP,42,603.6,9.8,229.6,4,15.5,5.274,5.166,0.18
+Liga Portugal,Desportivo Aves (- 2020),1,1.0,100.0,1.0,0,0.0,9.0,5.157,0.171
+Premier League,Chelsea FC,53,1224.7,5.2,387.8,9,115.0,5.242,5.146,0.207
+Ligue 1,Stade Rennais FC,62,714.3,17.1,260.8,8,29.0,5.345,5.143,0.456
+Serie A,Como 1907,10,19.3,22.1,1.2,2,4.0,5.754,5.096,0.257
+Liga Portugal,Moreirense FC,14,25.4,1.4,10.1,2,4.0,5.247,5.08,0.094
+Serie A,Hellas Verona,49,293.2,3.2,68.5,3,8.5,5.208,5.074,0.235
+Liga Portugal,CS Marítimo,2,1.3,30.0,0.3,0,0.0,6.071,5.073,0.087
+Liga Portugal,Avs Futebol,2,4.2,20.0,3.0,0,0.0,6.052,5.069,0.083
+Premier League,Liverpool FC,26,494.6,-3.5,129.7,7,65.0,5.179,5.065,0.126
+Liga Portugal,FC Vizela,5,2.8,-6.4,1.1,0,0.0,5.434,5.062,0.076
+Eredivisie,Sparta Rotterdam,15,30.3,43.6,15.1,0,0.0,6.164,5.056,0.667
+Ligue 1,Olympique Lyon,51,664.2,10.9,273.5,7,95.5,5.246,5.052,0.365
+Liga Portugal,Vitória Setúbal FC,1,2.5,25.0,2.5,0,0.0,6.288,5.041,0.055
+Premier League,Brentford FC,13,244.5,12.3,11.6,5,15.8,5.261,5.039,0.1
+Premier League,Southampton FC,16,156.8,14.1,24.0,7,63.3,5.161,5.038,0.099
+Ligue 1,Clermont Foot 63,6,37.7,32.7,16.4,3,8.5,6.535,5.037,0.35
+Liga Portugal,SC Farense,2,7.5,7.1,5.5,0,0.0,5.063,4.992,0.006
+Premier League,West Bromwich Albion,2,7.6,24.6,7.6,1,4.0,5.547,4.988,0.049
+Liga Portugal,CD Nacional,1,1.0,0.0,0.0,0,0.0,5.0,4.987,0.001
+Serie A,AC Monza,5,43.0,7.4,10.5,0,0.0,5.749,4.983,0.144
+Premier League,Watford FC,8,42.2,4.1,25.1,1,5.0,5.055,4.969,0.03
+Serie A,Udinese Calcio,47,373.0,3.3,72.7,1,2.5,5.048,4.967,0.128
+Serie A,Torino FC,30,236.7,9.4,14.0,2,23.5,5.086,4.961,0.122
+Liga Portugal,FC Paços de Ferreira,4,8.0,-8.0,3.0,0,0.0,4.722,4.95,-0.036
+Ligue 1,AS Monaco,46,549.1,9.1,226.8,7,22.4,5.107,4.944,0.257
+Ligue 1,LOSC Lille,37,680.1,20.3,250.2,7,111.5,5.104,4.934,0.247
+Premier League,Manchester City,35,763.8,-0.7,180.8,6,40.7,4.929,4.933,-0.006
+Eredivisie,AZ Alkmaar,33,263.8,15.4,122.2,3,13.5,5.351,4.93,0.541
+Serie A,US Salernitana 1919,8,28.7,43.1,0.0,1,2.8,5.339,4.93,0.091
+Ligue 1,ESTAC Troyes,1,10.0,150.0,0.0,0,0.0,10.0,4.913,0.226
+Premier League,Fulham FC,8,166.1,7.1,34.2,8,38.4,4.825,4.91,-0.029
+Liga Portugal,CD Santa Clara,20,29.6,-4.3,14.0,0,0.0,4.802,4.907,-0.079
+Premier League,Luton Town,1,0.3,-14.3,0.0,0,0.0,4.11,4.904,-0.035
+Liga Portugal,B SAD (2018-2024),4,5.5,7.8,1.0,0,0.0,4.371,4.896,-0.09
+Ligue 1,RC Lens,31,330.1,9.0,54.6,2,7.5,5.054,4.878,0.191
+Serie A,Benevento Calcio,1,1.0,11.1,0.0,0,0.0,5.608,4.872,0.033
+Premier League,Crystal Palace,12,278.3,-2.2,56.5,5,15.0,4.712,4.871,-0.068
+Serie A,US Sassuolo,44,308.6,5.1,92.2,1,3.7,4.885,4.865,0.026
+Premier League,Leeds United,5,115.2,4.0,2.2,4,23.5,4.518,4.861,-0.078
+Ligue 1,FC Metz,20,97.7,18.3,61.6,2,4.5,5.093,4.86,0.173
+Serie A,Frosinone Calcio,3,8.8,16.7,0.0,0,0.0,4.947,4.851,0.012
+Serie A,SS Lazio,26,236.1,7.5,6.5,5,47.5,4.832,4.835,-0.004
+Serie A,US Lecce,24,119.5,25.3,1.7,0,0.0,4.816,4.829,-0.01
+Ligue 1,Amiens SC,2,5.4,55.3,0.0,0,0.0,6.483,4.817,0.13
+Eredivisie,FC Groningen,23,66.8,18.5,39.8,1,3.0,5.353,4.817,0.428
+Ligue 1,FC Lorient,15,114.2,12.0,49.0,2,7.0,5.055,4.816,0.129
+Serie A,Bologna FC 1909,32,316.5,-3.8,11.6,6,16.9,4.785,4.811,-0.028
+Liga Portugal,SL Benfica,61,1017.1,22.8,415.9,6,38.0,4.727,4.804,-0.182
+Serie A,SSC Napoli,43,557.5,-2.7,33.4,2,23.0,4.771,4.799,-0.04
+Premier League,Norwich City,4,40.6,0.2,0.0,2,4.0,3.618,4.785,-0.154
+Ligue 1,FC Toulouse,22,142.3,9.9,88.7,10,38.0,4.891,4.783,0.096
+Ligue 1,Stade Reims,37,214.8,10.9,80.3,3,18.0,4.85,4.782,0.095
+Liga Portugal,Boavista FC,16,36.1,-10.2,10.7,2,7.0,4.44,4.771,-0.215
+Eredivisie,NEC Nijmegen,12,37.2,49.9,27.9,0,0.0,5.623,4.761,0.372
+Eredivisie,FC Utrecht,26,66.5,11.3,11.4,1,2.3,5.15,4.758,0.369
+Serie A,SPAL,6,36.8,-11.1,2.5,0,0.0,4.272,4.747,-0.092
+Serie A,Juventus FC,45,725.8,-4.6,225.0,3,80.0,4.693,4.745,-0.094
+Premier League,Everton FC,23,413.9,0.7,129.9,9,64.0,4.543,4.74,-0.199
+Liga Portugal,CD Tondela,4,3.2,-27.0,1.9,0,0.0,3.304,4.739,-0.247
+Premier League,West Ham United,36,484.4,3.9,29.7,3,17.8,4.569,4.731,-0.208
+Liga Portugal,Vitória Guimarães SC,42,135.3,9.0,69.3,4,10.5,4.541,4.723,-0.263
+Ligue 1,Dijon FCO,10,41.5,3.0,9.5,2,7.5,4.776,4.713,0.026
+Serie A,Inter Milan,50,550.7,4.3,102.8,5,84.0,4.622,4.703,-0.136
+Liga Portugal,Gil Vicente FC,20,67.0,9.0,7.8,1,4.0,4.278,4.701,-0.285
+Ligue 1,Le Havre AC,7,10.8,-11.5,8.4,2,6.5,4.748,4.701,0.014
+Ligue 1,AC Ajaccio,1,0.6,0.0,0.0,1,2.5,5.0,4.7,0.013
+LaLiga,UD Almería,9,73.5,34.4,7.1,1,2.5,6.05,4.697,0.434
+Serie A,Cagliari Calcio,31,130.6,-1.9,54.4,2,7.0,4.548,4.693,-0.146
+LaLiga,Real Madrid,25,431.9,7.0,194.3,4,75.0,5.127,4.691,0.428
+Eredivisie,Excelsior Rotterdam,4,4.0,41.2,3.4,0,0.0,6.454,4.671,0.282
+Serie A,AS Roma,54,398.5,-5.2,117.8,2,10.0,4.556,4.653,-0.186
+Liga Portugal,FC Porto,35,621.1,14.0,234.8,12,87.2,4.413,4.638,-0.348
+Serie A,Brescia Calcio (- 2025),1,0.1,-83.3,0.0,0,0.0,0.0,4.633,-0.206
+Serie A,US Cremonese,5,4.9,-14.8,0.6,0,0.0,3.588,4.622,-0.217
+Premier League,Sheffield United,4,31.2,-20.6,17.0,0,0.0,2.584,4.62,-0.319
+Liga Portugal,Rio Ave FC,12,35.8,-15.8,3.0,0,0.0,3.819,4.61,-0.376
+LaLiga,Elche CF,12,48.4,5.3,16.5,1,3.0,5.347,4.606,0.343
+Ligue 1,RC Strasbourg Alsace,22,184.1,1.4,66.7,6,30.0,4.5,4.601,-0.086
+Eredivisie,PEC Zwolle,10,17.1,12.9,11.6,1,2.0,5.117,4.599,0.21
+Ligue 1,Angers SCO,15,118.5,-2.7,49.1,4,15.0,4.447,4.594,-0.093
+LaLiga,CD Leganés,7,44.0,45.4,20.3,0,0.0,5.997,4.588,0.325
+Premier League,Brighton & Hove Albion,42,613.8,2.4,97.9,7,37.5,4.344,4.584,-0.355
+Serie A,Spezia Calcio,16,40.1,12.7,3.5,1,3.5,4.099,4.581,-0.258
+Ligue 1,FC Girondins Bordeaux,13,98.3,7.3,74.2,4,13.9,4.366,4.577,-0.11
+Eredivisie,Heracles Almelo,8,19.8,-3.9,4.6,0,0.0,5.117,4.574,0.185
+LaLiga,Atlético de Madrid,36,761.7,2.7,179.8,2,35.0,4.791,4.569,0.306
+Ligue 1,AJ Auxerre,9,27.4,22.3,15.9,0,0.0,4.171,4.564,-0.123
+LaLiga,Deportivo Alavés,20,84.2,14.2,30.3,4,16.7,4.908,4.553,0.29
+Eredivisie,VVV-Venlo,2,3.1,34.8,0.6,0,0.0,6.284,4.533,0.144
+Eredivisie,RKC Waalwijk,4,3.7,15.6,1.7,0,0.0,5.277,4.517,0.128
+Premier League,Manchester United,25,385.9,-5.5,163.2,9,118.6,4.089,4.494,-0.445
+Bundesliga,VfB Stuttgart,33,348.0,7.7,115.8,2,4.5,5.054,4.483,0.617
+Ligue 1,Stade Brestois 29,18,87.6,-7.9,2.6,6,19.9,4.165,4.474,-0.213
+LaLiga,Cádiz CF,3,11.0,37.5,0.0,1,4.0,6.101,4.463,0.2
+Ligue 1,Montpellier HSC,17,139.8,-14.6,54.5,2,8.0,4.045,4.429,-0.258
+LaLiga,Girona FC,14,122.5,-2.4,15.8,1,2.0,4.813,4.428,0.165
+LaLiga,Real Valladolid CF,8,39.6,3.4,25.0,1,2.5,4.908,4.423,0.16
+Serie A,Venezia FC,9,17.4,-17.5,4.0,0,0.0,3.199,4.415,-0.424
+Serie A,ACF Fiorentina,39,367.3,-8.9,126.1,4,17.3,4.111,4.413,-0.426
+LaLiga,Getafe CF,22,112.7,-6.0,6.8,4,14.0,4.589,4.408,0.145
+Eredivisie,Vitesse Arnhem,6,13.5,25.0,4.0,5,15.7,4.42,4.395,0.006
+Eredivisie,SC Heerenveen,21,63.3,4.7,14.8,3,9.0,4.395,4.392,0.003
+Ligue 1,FC Nantes,27,141.9,-8.9,49.8,6,31.0,4.105,4.391,-0.296
+Premier League,Tottenham Hotspur,22,400.6,-14.4,51.8,9,103.0,3.84,4.389,-0.55
+LaLiga,RCD Mallorca,13,59.9,-5.4,22.0,4,13.7,4.601,4.375,0.112
+Liga Portugal,SC Braga,44,283.9,2.5,177.4,1,2.5,3.992,4.373,-0.613
+Eredivisie,Fortuna Sittard,9,12.9,-5.5,2.6,0,0.0,4.255,4.352,-0.037
+Eredivisie,FC Twente Enschede,16,69.5,-7.6,20.5,2,9.0,4.215,4.321,-0.068
+LaLiga,CA Osasuna,8,29.6,-2.3,3.0,2,4.0,4.436,4.302,0.039
+LaLiga,Villarreal CF,41,426.7,-6.3,186.4,5,34.0,4.285,4.276,0.013
+LaLiga,UD Las Palmas,1,8.2,2.9,0.0,3,11.5,4.398,4.273,0.01
+Serie A,UC Sampdoria,22,121.5,-30.3,39.2,0,0.0,3.465,4.266,-0.573
+Eredivisie,Ajax Amsterdam,54,914.0,2.2,417.0,8,52.8,4.212,4.266,-0.123
+Eredivisie,Willem II Tilburg,7,8.7,-10.2,1.2,0,0.0,3.75,4.253,-0.136
+Serie A,AC Milan,33,399.5,-8.1,75.2,12,188.5,3.762,4.229,-0.61
+LaLiga,Real Sociedad,22,293.9,2.5,113.7,3,17.5,4.177,4.226,-0.037
+Eredivisie,NAC Breda,2,1.4,-38.0,1.0,0,0.0,2.107,4.207,-0.182
+LaLiga,Levante UD,8,25.4,-4.2,0.0,1,5.0,4.047,4.206,-0.057
+Ligue 1,Nîmes Olympique,6,21.0,-36.9,3.0,3,8.5,2.13,4.187,-0.5
+LaLiga,SD Eibar,4,27.0,-17.4,0.0,1,3.2,3.69,4.186,-0.077
+LaLiga,Granada CF,6,9.8,37.3,6.0,2,14.4,3.902,4.184,-0.079
+LaLiga,Celta de Vigo,22,184.8,-11.2,72.5,5,21.0,4.086,4.182,-0.081
+Eredivisie,FC Volendam,3,2.3,-41.0,0.5,0,0.0,2.359,4.172,-0.217
+LaLiga,Sevilla FC,31,378.5,-11.0,38.7,7,33.0,4.063,4.155,-0.108
+Bundesliga,Bayern Munich,30,534.9,-6.1,121.3,4,137.0,4.38,4.149,0.283
+Bundesliga,RB Leipzig,42,806.3,-3.8,164.6,3,35.5,4.345,4.146,0.28
+LaLiga,Real Betis Balompié,39,317.3,-12.6,100.6,6,25.4,4.049,4.135,-0.128
+Eredivisie,Go Ahead Eagles,12,21.6,-25.1,1.9,0,0.0,3.522,4.106,-0.283
+Ligue 1,Paris Saint-Germain,40,582.8,-12.3,200.3,11,284.4,3.733,4.093,-0.594
+Bundesliga,SV Werder Bremen,14,58.7,-5.2,19.3,4,12.0,4.494,4.077,0.211
+Bundesliga,1.FC Köln,18,75.4,0.4,27.9,4,24.0,4.354,4.072,0.206
+Ligue 1,Olympique Marseille,45,404.4,-17.5,47.5,6,75.0,3.755,4.068,-0.619
+Ligue 1,OGC Nice,38,266.6,-15.0,112.7,7,51.4,3.591,4.043,-0.644
+Eredivisie,PSV Eindhoven,38,437.6,-15.3,211.2,6,35.5,3.808,4.035,-0.354
+LaLiga,Rayo Vallecano,4,9.9,-37.7,0.0,3,17.5,2.922,4.02,-0.243
+Eredivisie,ADO Den Haag,3,2.6,-58.6,0.0,0,0.0,0.691,4.011,-0.378
+LaLiga,FC Barcelona,43,635.9,-14.6,179.1,7,55.5,3.855,3.999,-0.264
+Bundesliga,TSG 1899 Hoffenheim,34,309.5,-5.5,132.9,3,23.5,4.083,3.983,0.117
+Bundesliga,SpVgg Greuther Fürth,2,4.5,42.2,4.5,2,7.0,4.92,3.979,0.113
+Eredivisie,Almere City FC,4,1.4,-46.2,0.7,0,0.0,1.572,3.975,-0.414
+Eredivisie,FC Emmen,5,1.7,-34.8,1.6,0,0.0,1.76,3.965,-0.424
+LaLiga,Athletic Bilbao,4,8.9,-27.0,0.0,4,11.5,2.02,3.96,-0.303
+Bundesliga,1.FC Heidenheim 1846,4,24.5,-15.5,0.0,1,2.5,4.33,3.934,0.068
+Premier League,Arsenal FC,26,280.8,-20.9,140.8,10,152.0,3.148,3.915,-1.024
+Bundesliga,FC St. Pauli,5,13.6,-5.6,1.5,3,8.5,4.119,3.909,0.043
+Bundesliga,Bayer 04 Leverkusen,28,521.2,-13.4,283.4,3,13.5,3.934,3.899,0.033
+Bundesliga,SC Paderborn 07,4,5.8,-13.4,2.7,0,0.0,3.876,3.867,0.001
+Bundesliga,Hertha BSC,18,111.7,-3.8,31.8,1,6.5,3.867,3.866,0.0
+Bundesliga,FC Augsburg,30,136.8,-13.3,17.9,5,17.5,3.837,3.851,-0.015
+Bundesliga,Fortuna Düsseldorf,3,11.6,-18.6,0.0,0,0.0,3.444,3.827,-0.039
+Eredivisie,Feyenoord Rotterdam,40,332.0,-20.3,113.8,5,11.1,3.426,3.82,-0.569
+Bundesliga,Borussia Dortmund,31,592.2,-18.3,241.7,5,54.5,3.773,3.816,-0.05
+LaLiga,RCD Espanyol Barcelona,10,105.0,-25.4,33.0,3,10.0,2.572,3.812,-0.451
+Bundesliga,1.FSV Mainz 05,23,165.8,-14.0,73.7,9,48.7,3.638,3.759,-0.107
+Bundesliga,FC Schalke 04,10,39.0,-15.0,27.1,1,9.5,3.465,3.753,-0.113
+Bundesliga,SV Darmstadt 98,2,2.2,-30.8,0.0,1,3.0,2.321,3.745,-0.121
+Bundesliga,VfL Bochum,6,22.2,-17.8,12.0,3,8.2,3.14,3.729,-0.137
+Bundesliga,Holstein Kiel,1,1.0,-66.7,0.0,0,0.0,0.0,3.701,-0.165
+Bundesliga,VfL Wolfsburg,30,198.7,-12.7,57.6,8,34.3,3.517,3.681,-0.185
+Bundesliga,Eintracht Frankfurt,42,579.4,-3.9,4.1,7,74.3,3.504,3.66,-0.206
+LaLiga,Valencia CF,24,287.2,-29.1,83.5,9,59.5,2.974,3.639,-0.624
+Bundesliga,Borussia Mönchengladbach,17,138.3,-21.3,24.6,5,75.0,3.304,3.628,-0.238
+Bundesliga,Arminia Bielefeld,2,0.5,-81.2,0.0,0,0.0,0.0,3.554,-0.312
+Bundesliga,Hamburger SV,8,7.5,-35.5,0.5,1,2.0,1.822,3.391,-0.475
+Bundesliga,SC Freiburg,31,166.0,-24.6,54.4,3,10.5,2.86,3.349,-0.517
+Bundesliga,1.FC Union Berlin,34,107.2,-25.8,0.5,2,12.5,2.86,3.295,-0.571
+LaLiga,Real Oviedo,0,0.0,,0.0,1,2.5,,,

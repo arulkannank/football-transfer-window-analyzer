@@ -11,7 +11,7 @@ class PlayerSeason:
     pid: str
     name: str
     position: str          # raw TM position, e.g. 'Centre-Back'
-    group: str             # fine slot: GK/RB/LB/CB/MID/W/CF
+    group: str             # fine slot: GK/RB/LB/CB/MID/LW/RW/CF
     age: Optional[int]
     minutes: int
     club_id: str
@@ -73,13 +73,29 @@ class Signing:
     sale_fee_eur: Optional[int] = None
     sale_fee_known: bool = False
     sale_to_club_id: Optional[str] = None
-    # per-season evaluations and overall:
+    # loan-to-permanent stitching metadata:
+    stitched_loan: bool = False
+    loan_fee_eur: int = 0
+    spell_start_season: Optional[int] = None
+    spell_start_window: Optional[str] = None
+    mv_at_entry: Optional[int] = None       # MV when player first arrived (loan or perm)
+    # per-season evaluations and Dual-Axis scores:
     season_evals: list[dict] = field(default_factory=list)
-    overall_rating: Optional[float] = None
-    weight: float = 1.0
-    successful_seasons: int = 0          # spell seasons with >= SUCCESS_MINUTES_SHARE minutes
-    longevity_multiplier: float = 1.0    # boosts aggregation weight for multi-season success
-    value_multiplier: float = 1.0        # amplifies cheap successes & expensive flops
+    sporting_rating: Optional[float] = None          # Axis 1: fee-blind on-pitch impact (0..10)
+    sporting_raw_unadjusted: Optional[float] = None  # Axis 1 before injury relief (for audit/UI)
+    financial_rating: Optional[float] = None         # Axis 2: age/macro-adjusted financial ROI (0..10)
+    overall_rating: Optional[float] = None           # Composite blend (0..10)
+    net_value_eur: Optional[int] = None              # Realized profit or residual MV - total fee
+    weight: float = 1.0                              # Ex-ante investment weight (no outcome leakage)
+    successful_seasons: int = 0                      # spell seasons with >= 40% minutes (descriptive)
+    cumulative_impact: float = 0.0                   # WAR-like elite-starter season-equivalents
+    injury_games_missed: int = 0                     # total date-bounded injury-missed games over spell
+    injury_days: int = 0                             # total date-bounded injury days over spell
+    used_allcomp: bool = False                       # True if all-competitions minutes were used
+    spell_status: str = "active"                     # active | sold | released | relegated | loaned_out
+    loan_out_seasons: int = 0                        # contracted seasons spent away while club in top-flight
+    is_mature: bool = True                           # True when >= 3 seasons elapsed since signing
+    financial_confidence: str = "high"               # high (known fee) | low (unknown fee, MV-only)
 
     def to_dict(self) -> dict:
         return asdict(self)

@@ -1,112 +1,179 @@
-"""Analysis orchestration: turn a Dataset into scored signings and window grades.
+"""Analysis orchestration: turn a Dataset into Dual-Axis scored signings and window grades.
 
 Flow per (club, season, window):
-  detect problems -> build signings from arrivals -> classify -> score ->
-  aggregate to a weighted window rating (starter x2, rotation x1).
-Window grades roll up to club-season, club and league, and a secondary
-'window_grade' blends recruitment with problem resolution (config META weights,
-chronic-problem penalty).
+  compute empirical baselines & loan-stitching index ->
+  infer formation & detect squad problems -> build & stitch signings ->
+  ex-ante classify -> Dual-Axis score (Sporting Impact + Pure Financial ROI + Composite) ->
+  aggregate with purely ex-ante investment weights and within-league EB shrinkage.
 """
 from __future__ import annotations
+
+import collections
 
 import numpy as np
 
 import config
-from . import classify, problems, scoring, stats, util
+from . import baselines, classify, outbound, problems, scoring, stats, util
 from .dataset import Dataset
 from .models import Signing
 
-HIT_THRESHOLD = 5.0   # a signing "hits" (contributes meaningfully) at rating >= 5
+HIT_THRESHOLD = 5.0   # a signing "hits" (contributes meaningfully) at composite >= 5
+TOTAL_WINDOW_BUY_WEIGHT = 0.75       # Total Club Window Score: 75% Buying + 25% Selling
+TOTAL_WINDOW_SELL_WEIGHT = 0.25
 
-# Reserve/academy-team name markers used to spot an internal promotion.
-_RESERVE_MARKERS = ("castilla", "atletic", "u23", "u21", "u20", "u19", "u18", "u17",
-                    "sub-23", "sub-21", "youth", "jugend", "juvenil", "reserve",
-                    " ii", "yth", "academy", "b-team", "b ii")
-_DROP_TOKENS = {"fc", "cf", "ac", "afc", "sc", "ssc", "as", "rc", "rcd", "ud", "cd",
-                "club", "de", "real", "ii", "b", "u21", "u19", "u23", "u18", "u20", "sad"}
+is_internal_promotion = util.is_internal_promotion
 
 
-def is_internal_promotion(from_name: str | None, club_name: str | None) -> bool:
-    """A player promoted from the club's OWN reserve/academy team (e.g. Real Madrid
-    Castilla, FC Barcelona Atlètic, 'Man City U21') — not a market transfer."""
-    if not from_name or not club_name:
-        return False
-    f, c = util.norm_name(from_name), util.norm_name(club_name)
-    if not f or not c:
-        return False
-    if c in f or f in c:                       # parent name embedded in the reserve name
-        return True
-    if any(m in (" " + from_name.lower() + " ") for m in _RESERVE_MARKERS):
-        ctoks = set(c.split()) - _DROP_TOKENS
-        ftoks = set(f.split()) - _DROP_TOKENS
-        if ctoks and ftoks and (ctoks & ftoks):
-            return True
-    return False
+def _build_loan_index(ds: Dataset) -> dict[tuple[str, str], list[tuple[int, str, dict]]]:
+    """Index incoming loan arrivals by (club_id, pid) for loan-to-permanent stitching."""
+    idx: dict[tuple[str, str], list[tuple[int, str, dict]]] = collections.defaultdict(list)
+    for (cid, s, w), tr in ds.transfers.items():
+        for a in tr.get("arrivals", []):
+            if a.get("fee", {}).get("loan"):
+                idx[(cid, a["pid"])].append((s, w, a))
+    for k in idx:
+        idx[k].sort(key=lambda x: (x[0], 1 if x[1] == "winter" else 0))
+    return idx
+
+
+def _build_loan_out_index(ds: Dataset) -> set[tuple[str, str, int]]:
+    """(club_id, pid, season) for players loaned OUT by club_id, used to distinguish
+    returning loanees ('End of loan') from genuine standalone incoming loans."""
+    out: set[tuple[str, str, int]] = set()
+    for (cid, s, _w), tr in ds.transfers.items():
+        for d in tr.get("departures", []):
+            if d.get("fee", {}).get("loan"):
+                out.add((cid, d["pid"], s))
+    return out
+
+
+def _find_stitched_loan(ds: Dataset, loan_idx: dict, club_id: str, pid: str,
+                        season: int, window: str) -> tuple[int, str, dict] | None:
+    """Find an immediately preceding incoming loan at `club_id` (s-1 or same-season
+    summer) that converted into this permanent move. Excludes returning club-owned
+    loanees by checking the player wasn't already on the club's roster before the loan."""
+    cur_key = (season, 1 if window == "winter" else 0)
+    cands = [
+        (ls, lw, la) for (ls, lw, la) in loan_idx.get((club_id, pid), [])
+        if ls >= season - 1
+        and (ls, 1 if lw == "winter" else 0) < cur_key
+        and ds.player_in_roster(pid, club_id, ls) is not None
+        and ds.player_in_roster(pid, club_id, ls - 1) is None
+    ]
+    return cands[0] if cands else None
+
+
+def _make_loan_signing(ds: Dataset, club_id: str, season: int, window: str,
+                       arrival: dict, loan_out_idx: set[tuple[str, str, int]],
+                       stitched_keys: set[tuple[str, str, int, str]]) -> Signing | None:
+    """Build a Signing for a genuine standalone incoming loan (excluding End-of-loan
+    returns and loans already stitched into a permanent signing)."""
+    fee = arrival.get("fee", {})
+    if not fee.get("loan"):
+        return None
+    pid = arrival["pid"]
+    if (club_id, pid, season, window) in stitched_keys:
+        return None
+    age = arrival.get("age")
+    if age is not None and age < 18:
+        return None
+    if is_internal_promotion(arrival.get("counterpart_club_name"), ds.club_name.get(club_id)):
+        return None
+    # Filter out "End of loan" returns (player belonged to this club & was loaned out prior)
+    if any((club_id, pid, yr) in loan_out_idx for yr in (season - 2, season - 1, season)):
+        return None
+    if any(ds.player_in_roster(pid, club_id, yr) for yr in (season - 3, season - 2)):
+        return None
+    # Require the loanee actually appeared in the club's roster for this season (or had a paid loan fee)
+    role = ds.player_in_roster(pid, club_id, season)
+    has_fee = bool(fee.get("known") and (fee.get("eur") or 0) > 0)
+    if role is None and not has_fee:
+        return None
+    if role is not None and role.minutes <= 0 and not has_fee:
+        ac = (getattr(ds, "allcomp_minutes", None) or {}).get((club_id, season), {}).get(pid, 0)
+        if ac <= 0:
+            return None
+    group = role.group if role else arrival.get("group", "MID")
+    league = ds.club_league.get((club_id, season)) or arrival.get("league")
+    return Signing(
+        pid=pid, name=arrival.get("name", ""), position=arrival.get("position", ""),
+        group=group, age_at_signing=age, club_id=club_id,
+        league=league, season=season, window=window,
+        fee_eur=fee.get("eur"), fee_known=bool(fee.get("known")),
+        is_loan=True, is_free=bool(fee.get("known") and (fee.get("eur") or 0) == 0),
+        mv_at_purchase=arrival.get("mv_at"), from_club_id=arrival.get("counterpart_club_id"),
+        date_iso=None, mv_at_entry=arrival.get("mv_at"),
+    )
 
 
 def _make_signing(ds: Dataset, club_id: str, season: int, window: str,
-                  arrival: dict) -> Signing | None:
+                  arrival: dict, loan_idx: dict | None = None) -> Signing | None:
     fee = arrival.get("fee", {})
-    # ignore all loan deals (paid or free) and players under 18
+    # ignore standalone loan deals (loans that convert permanently are stitched below)
     if fee.get("loan"):
         return None
     age = arrival.get("age")
     if age is not None and age < 18:
         return None
-    # ignore promotions from the club's own reserve/academy team
-    if is_internal_promotion(arrival.get("counterpart_club_name"),
-                             ds.club_name.get(club_id)):
+    # ignore promotions from the club's own reserve/academy team (never flag disclosed paid fees)
+    if not (fee.get("known") and (fee.get("eur") or 0) > 0) and is_internal_promotion(
+        arrival.get("counterpart_club_name"), ds.club_name.get(club_id)
+    ):
         return None
     # skip undocumented returns (no fee, no value or selling club)
     if not fee.get("known") and not (arrival.get("mv_at") and arrival.get("counterpart_club_id")):
         return None
     pid = arrival["pid"]
-    role = ds.player_in_roster(pid, club_id, season)
+    # unknown-fee arrival of a player already on this club's prior senior roster is
+    # an internal promotion / re-registration, not a new market transfer
+    if not fee.get("known") and any(
+        ds.player_in_roster(pid, club_id, yr) for yr in range(season - 5, season)
+    ):
+        return None
+
+    # Loan-to-permanent stitching (e.g. Raya, Ødegaard, Barella, Romero, Porro)
+    stitched = _find_stitched_loan(ds, loan_idx or {}, club_id, pid, season, window)
+    loan_fee = 0
+    stitched_loan = False
+    spell_start_s = season
+    spell_start_w = window
+    mv_entry = arrival.get("mv_at")
+    fee_eur = fee.get("eur")
+    fee_known = bool(fee.get("known"))
+    if stitched is not None:
+        ls, lw, la = stitched
+        stitched_loan = True
+        spell_start_s = ls
+        spell_start_w = lw
+        lf = la.get("fee", {})
+        if lf.get("known") and (lf.get("eur") or 0) > 0:
+            loan_fee = int(lf["eur"])
+            if fee_known and fee_eur is not None:
+                fee_eur = int(fee_eur) + loan_fee
+        if la.get("mv_at"):
+            mv_entry = la["mv_at"]
+
+    role = ds.player_in_roster(pid, club_id, season) or ds.player_in_roster(pid, club_id, spell_start_s)
     group = role.group if role else arrival.get("group", "MID")
     league = ds.club_league.get((club_id, season)) or arrival.get("league")
     return Signing(
         pid=pid, name=arrival.get("name", ""), position=arrival.get("position", ""),
         group=group, age_at_signing=arrival.get("age"), club_id=club_id,
         league=league, season=season, window=window,
-        fee_eur=fee.get("eur"), fee_known=bool(fee.get("known")),
-        is_loan=bool(fee.get("loan")), is_free=bool(fee.get("free")),
+        fee_eur=fee_eur, fee_known=fee_known,
+        is_loan=False, is_free=bool(fee.get("free")) and loan_fee == 0,
         mv_at_purchase=arrival.get("mv_at"), from_club_id=arrival.get("counterpart_club_id"),
         date_iso=None,
+        stitched_loan=stitched_loan, loan_fee_eur=loan_fee,
+        spell_start_season=spell_start_s, spell_start_window=spell_start_w,
+        mv_at_entry=mv_entry,
     )
 
 
-INSIGNIFICANT_FEE_RATIO = 0.20       # < 0.2x the club's average spend
-INSIGNIFICANT_MINUTES_SHARE = 0.10   # and < 10% of available minutes -> ignore
-
-
-def _insignificant(s: Signing, avg_spend: float | None) -> bool:
-    """A cheap buy (< 0.2x avg spend) who barely played (< 10% of available
-    minutes over his spell) is squad-filler noise -> drop it."""
-    if not s.fee_known or s.fee_eur is None or not avg_spend or avg_spend <= 0:
-        return False
-    if s.fee_eur >= INSIGNIFICANT_FEE_RATIO * avg_spend:
-        return False
-    total_min = sum(e["minutes"] for e in s.season_evals)
-    total_avail = sum(e["available"] for e in s.season_evals)
-    share = (total_min / total_avail) if total_avail else 0.0
-    return share < INSIGNIFICANT_MINUTES_SHARE
-
-
-def _unrated(s: Signing) -> bool:
-    """No SofaScore rating in any spell season -> excluded (not redistributed)."""
-    return not any(e.get("player_rating") is not None for e in s.season_evals)
-
-
 def compute_starter_baselines(ds: Dataset, starter_share: float | None = None) -> dict:
-    """Per (league, season, slot) average rating over STARTERS only.
-
-    A "starter" reached `starter_share` of available minutes. This is a higher,
-    more discriminating bar than averaging every squad player, so "rating
-    improvement" only rewards beating a genuine starter. Falls back to the
-    all-players average for a slot that happens to have no qualifying starter.
-    """
+    """Per (league, season, slot) average rating over STARTERS only (used for problem detection)."""
     thr = config.STARTER_MINUTES_SHARE if starter_share is None else starter_share
-    starter: dict = {}   # key -> [num, den]
+    starter: dict = {}
     allp: dict = {}
     for (cid, s), roster in ds.rosters.items():
         lg = ds.club_league.get((cid, s))
@@ -117,7 +184,7 @@ def compute_starter_baselines(ds: Dataset, starter_share: float | None = None) -
         for p in roster:
             if p.minutes <= 0 or not avail:
                 continue
-            r = ds.rating(lg, s, p.name, cname)
+            r = ds.rating(lg, s, p.name, cname, minutes=p.minutes)
             if r is None:
                 continue
             key = (lg, s, p.group)
@@ -135,230 +202,241 @@ def compute_starter_baselines(ds: Dataset, starter_share: float | None = None) -
     return out
 
 
-# Value weighting: a cheap signing that succeeds, or an expensive one that flops,
-# matters more for judging recruitment. "Cheapness/expensiveness" is judged vs a
-# blend of the club's and the league's average spend; success/flop is vs the league
-# average rating. The multiplier amplifies the two surprising quadrants.
-VALUE_REWARD_K = 0.5
-VALUE_PENALTY_K = 0.5
-VALUE_MULT_CAP = 2.0
-# Success/flop are judged with a margin around the league average so only CLEAR
-# hits get the cheap-gem reward and CLEAR flops get the expensive-flop penalty
-# (the league prior alone is a low, zero-inflated bar). Ratings between are neutral.
-VALUE_SUCCESS_MARGIN = 2.0     # rating >= prior + 2.0  -> a real success
-VALUE_FLOP_MARGIN = 0.5        # rating <= prior - 0.5  -> a clear flop
-
-
-def _league_avg_spend(ds: Dataset) -> dict:
-    acc: dict = {}
-    for (cid, season, window), tr in ds.transfers.items():
-        lg = ds.club_league.get((cid, season))
-        if not lg:
-            continue
-        for a in tr.get("arrivals", []):
-            if a.get("fee", {}).get("known"):
-                acc.setdefault(lg, []).append(a["fee"].get("eur") or 0)
-    return {lg: (sum(v) / len(v)) for lg, v in acc.items() if v}
-
-
-def _apply_value_weighting(signings: list[Signing], priors: dict,
-                           club_avg: dict, league_avg: dict) -> None:
-    for s in signings:
-        if not s.fee_known or s.fee_eur is None or s.overall_rating is None:
-            continue
-        avgs = [x for x in (club_avg.get(s.club_id), league_avg.get(s.league)) if x]
-        blended = (sum(avgs) / len(avgs)) if avgs else None
-        prior = priors.get(s.league)
-        if not blended or blended <= 0 or prior is None:
-            continue
-        e = max(-1.0, min(3.0, (s.fee_eur / blended) - 1.0))   # <0 cheap, >0 expensive
-        if s.overall_rating >= prior + VALUE_SUCCESS_MARGIN:   # clear success
-            mult = 1.0 + VALUE_REWARD_K * max(0.0, -e)         # cheaper -> bigger reward
-        elif s.overall_rating <= prior - VALUE_FLOP_MARGIN:    # clear flop
-            mult = 1.0 + VALUE_PENALTY_K * max(0.0, e)         # pricier -> bigger penalty
-        else:
-            mult = 1.0                                         # neutral zone
-        mult = min(VALUE_MULT_CAP, mult)
-        s.value_multiplier = round(mult, 2)
-        s.weight = round(s.weight * mult, 3)
-
-
-# A rotation buy is promoted to starter-type when its realised role shows it became
-# a key player: it plays >70% of minutes, its market value surges, or it fills the
-# slot of a sold regular without a separate replacement being signed.
-PROMOTE_MINUTES_SHARE = 0.70
-PROMOTE_MV_RATIO = 1.75
-# Symmetric to promotion: a starter-intent buy whose realised role never reached a
-# regular's share of minutes is, in fact, a squad player and is demoted to rotation —
-# UNLESS it was a significant outlay (an expensive flop is kept as the intended starter
-# so its failure is fully weighted and penalised).
-DEMOTE_MINUTES_SHARE = 0.50
-
-
-def _real_arrival_count(ds: Dataset, club: str, season: int, slot: str) -> int:
-    from config import to_slot
-    n = 0
-    for window in config.WINDOWS:
-        tr = ds.transfers.get((club, season, window))
-        if not tr:
-            continue
-        for a in tr.get("arrivals", []):
-            fee = a.get("fee", {})
-            if fee.get("loan") or to_slot(a.get("position", "")) != slot:
-                continue
-            if fee.get("known") or (a.get("mv_at") and a.get("counterpart_club_id")):
-                n += 1
-    return n
-
-
-def _filled_vacancy(ds: Dataset, sg: Signing) -> bool:
-    """During the spell a same-slot regular was sold without a separate replacement."""
-    s, last = sg.season, max(ds.seasons)
-    while s <= last:
-        if s > sg.season and not ds.player_in_roster(sg.pid, sg.club_id, s):
-            break
-        if (classify.departed_groups(ds, sg.club_id, s).get(sg.group, 0) > 0
-                and _real_arrival_count(ds, sg.club_id, s, sg.group) <= 1):
-            return True
-        s += 1
-    return False
-
-
-def _should_demote(sg: Signing) -> bool:
-    if not sg.is_starter_signing or "significant_outlay" in sg.classification:
-        return False
-    return max((e.get("minutes_share") or 0 for e in sg.season_evals),
-               default=0.0) < DEMOTE_MINUTES_SHARE
-
-
-def _should_promote(ds: Dataset, sg: Signing) -> bool:
-    if sg.is_starter_signing:
-        return False
-    evals = sg.season_evals
-    if max((e.get("minutes_share") or 0 for e in evals), default=0.0) >= PROMOTE_MINUTES_SHARE:
-        return True
-    if sg.mv_at_purchase:
-        peak = max((e.get("mv_end_of_season") or 0 for e in evals), default=0)
-        if peak >= PROMOTE_MV_RATIO * sg.mv_at_purchase:
-            return True
-    return _filled_vacancy(ds, sg)
-
-
 def analyze(ds: Dataset, log=print, bootstrap: bool = True) -> dict:
     last_season = max(ds.seasons)
-    ds.pos_rating_avg = compute_starter_baselines(ds)   # starter-level baseline
+    ds.pos_rating_avg = compute_starter_baselines(ds)
+    bl = baselines.compute(ds)
     avg_spend = classify.compute_avg_spend(ds)
-    league_spend = _league_avg_spend(ds)
-    blocks: list[tuple] = []          # (club_id, season, window, flags, sigs)
-    all_signings: list[Signing] = []
+    loan_idx = _build_loan_index(ds)
+    loan_out_idx = _build_loan_out_index(ds)
 
-    # iterate clubs that appear in any window season
+    blocks: list[tuple] = []          # (club_id, season, window, flags, sigs, prior_addr)
+    all_signings: list[Signing] = []
+    stitched_loan_keys: set[tuple[str, str, int, str]] = set()
+
     club_seasons = sorted({(cid, s) for (cid, s, w) in ds.transfers
                            if s in ds.seasons})
     for club_id, season in club_seasons:
         flags = problems.detect(ds, club_id, season)
         sold = classify.departed_groups(ds, club_id, season)
+        season_addressed: set[str] = set()
         for window in config.WINDOWS:
             tr = ds.transfers.get((club_id, season, window))
             if not tr:
                 continue
             sigs: list[Signing] = []
             for arrival in tr.get("arrivals", []):
-                sg = _make_signing(ds, club_id, season, window, arrival)
+                sg = _make_signing(ds, club_id, season, window, arrival, loan_idx=loan_idx)
                 if sg is None:
                     continue
+                if sg.stitched_loan and sg.spell_start_season is not None and sg.spell_start_window:
+                    stitched_loan_keys.add((club_id, sg.pid, sg.spell_start_season, sg.spell_start_window))
                 classify.classify(sg, flags, avg_spend.get(club_id), sold)
-                scoring.score_signing(ds, sg, last_season)
-                if _should_promote(ds, sg):           # rotation buy that became a starter
-                    sg.is_starter_signing = True
-                    sg.classification.append("promoted_to_starter")
-                    scoring.score_signing(ds, sg, last_season)   # re-score as a starter
-                elif _should_demote(sg):              # starter-intent buy that never started
-                    sg.is_starter_signing = False
-                    sg.classification.append("demoted_to_squad")
-                    scoring.score_signing(ds, sg, last_season)   # re-score as rotation
-                if _insignificant(sg, avg_spend.get(club_id)) or _unrated(sg):
-                    continue
+                if sg.stitched_loan:
+                    sg.classification.append("loan_to_permanent")
+                scoring.score_signing(ds, sg, last_season, baselines=bl)
+                # No outcome-conditioned dropping: cheap flops stay in at their low
+                # ex-ante weight (0.5) so cheap hits and cheap misses are symmetric.
                 sigs.append(sg)
                 all_signings.append(sg)
-            blocks.append((club_id, season, window, flags, sigs))
+            season_addressed |= {s.group for s in sigs if s.addressed_problem}
+            blocks.append((club_id, season, window, flags, sigs, set(season_addressed)))
 
-    # value weighting (baseline prior from base x longevity weights), then build
-    # window records with the FINAL weights
-    _apply_value_weighting(all_signings, _league_priors(all_signings),
-                           avg_spend, league_spend)
-    windows = [_window_record(ds, cid, s, w, sigs, flags)
-               for (cid, s, w, flags, sigs) in blocks]
+    # Dedicated standalone incoming-loan track (excludes stitched loans & End-of-loan returns)
+    all_loans: list[Signing] = []
+    for club_id, season in club_seasons:
+        for window in config.WINDOWS:
+            tr = ds.transfers.get((club_id, season, window))
+            if not tr:
+                continue
+            for arrival in tr.get("arrivals", []):
+                ln = _make_loan_signing(ds, club_id, season, window, arrival,
+                                        loan_out_idx=loan_out_idx,
+                                        stitched_keys=stitched_loan_keys)
+                if ln is None:
+                    continue
+                scoring.score_loan(ds, ln, last_season, baselines=bl)
+                all_loans.append(ln)
+
+    # Outbound sales & Bosman asset leakage (the selling half of windows)
+    outb = outbound.analyze_outbound(ds, bl)
+    outb_win_map = outb["by_window_map"]
+
+    windows = [_window_record(ds, cid, s, w, sigs, flags, prior_addressed=prior_addr,
+                              outb_win=outb_win_map.get((cid, s, w)))
+               for (cid, s, w, flags, sigs, prior_addr) in blocks]
 
     _apply_chronic(ds, windows)
-    priors = _league_priors(all_signings)
-    k = _data_driven_k(all_signings)
-    rollups = _rollups(ds, windows, all_signings, priors, k, bootstrap=bootstrap)
+    priors = _league_priors(all_signings, "overall_rating")
+    priors_sport = _league_priors(all_signings, "sporting_rating")
+    priors_fin = _league_priors(all_signings, "financial_rating")
+
+    k = _data_driven_k(all_signings, "overall_rating")
+    k_sport = _data_driven_k(all_signings, "sporting_rating")
+    k_fin = _data_driven_k(all_signings, "financial_rating")
+
+    rollups = _rollups(
+        ds, windows, all_signings,
+        priors, priors_sport, priors_fin,
+        k, k_sport, k_fin,
+        outb=outb, loans=all_loans, bootstrap=bootstrap,
+    )
     club_shrunk = {r["club_id"]: r["rating_shrunk"] for r in rollups["by_club"]}
-    _apply_shrinkage(windows, priors, club_shrunk, k)
-    log(f"Analyzed {len(all_signings)} signings across {len(windows)} windows "
-        f"(shrinkage k≈{k}).")
-    return {"windows": windows, "signings": all_signings, "rollups": rollups,
-            "league_priors": priors, "shrinkage_k": k}
+    club_sport_shrunk = {r["club_id"]: r["sporting_shrunk"] for r in rollups["by_club"]}
+    club_fin_shrunk = {r["club_id"]: r["financial_shrunk"] for r in rollups["by_club"]}
+    _apply_shrinkage(
+        windows, priors, priors_sport, priors_fin,
+        club_shrunk, club_sport_shrunk, club_fin_shrunk,
+        k, k_sport, k_fin,
+    )
+    n_stitched = sum(1 for s in all_signings if s.stitched_loan)
+    log(f"Analyzed {len(all_signings)} permanent signings ({n_stitched} stitched), "
+        f"{len(all_loans)} standalone loans, and {len(outb['sales'])} outbound sales "
+        f"across {len(windows)} windows (k={k} / sport={k_sport} / fin={k_fin}).")
+    return {
+        "windows": windows, "signings": all_signings, "loans": all_loans,
+        "outbound": outb, "rollups": rollups,
+        "league_priors": priors, "league_priors_sporting": priors_sport,
+        "league_priors_financial": priors_fin,
+        "shrinkage_k": k, "shrinkage_k_sporting": k_sport, "shrinkage_k_financial": k_fin,
+    }
 
 
-def _data_driven_k(signings: list[Signing], min_n: int = 5) -> float:
-    """Empirical-Bayes shrinkage strength from club-level variance components."""
+def _data_driven_k(signings: list[Signing], attr: str = "overall_rating",
+                   min_n: int = 5) -> float:
+    """Empirical-Bayes shrinkage strength from within-league variance components."""
+    lg_vals: dict[str, list[float]] = {}
+    for s in signings:
+        v = getattr(s, attr, None)
+        if v is not None:
+            lg_vals.setdefault(s.league, []).append(float(v))
+    lg_mean = {lg: (sum(v) / len(v)) for lg, v in lg_vals.items() if v}
     byc: dict = {}
     for s in signings:
-        byc.setdefault(s.club_id, []).append(s.overall_rating or 0.0)
+        v = getattr(s, attr, None)
+        if v is not None:
+            byc.setdefault(s.club_id, []).append(float(v) - lg_mean.get(s.league, 0.0))
     groups = [v for v in byc.values() if len(v) >= min_n]
     return round(stats.estimate_shrinkage_k(groups), 1)
 
 
-def _league_priors(signings: list[Signing]) -> dict:
-    """Weighted-mean transfer rating per league (the shrinkage target)."""
+def _league_priors(signings: list[Signing], attr: str = "overall_rating") -> dict:
+    """Ex-ante weighted mean per league for `attr`."""
     acc: dict = {}
     for s in signings:
+        v = getattr(s, attr, None)
+        if v is None:
+            continue
         a = acc.setdefault(s.league, [0.0, 0.0])
-        a[0] += (s.overall_rating or 0) * s.weight
+        a[0] += float(v) * s.weight
         a[1] += s.weight
     return {lg: round(num / den, 3) for lg, (num, den) in acc.items() if den}
 
 
-def _apply_shrinkage(windows: list[dict], priors: dict, club_shrunk: dict, k: float) -> None:
-    """Shrink each window toward its club's (already shrunk) level — hierarchical
-    partial pooling, so a 1-signing window can't swing on a single player."""
+def _apply_shrinkage(windows: list[dict], priors: dict, priors_sport: dict, priors_fin: dict,
+                     club_shrunk: dict, club_sport: dict, club_fin: dict,
+                     k: float, k_sport: float, k_fin: float) -> None:
+    """Hierarchical partial pooling: shrink each window toward its club's shrunk level."""
     for w in windows:
-        prior = club_shrunk.get(w["club_id"]) or priors.get(w["league"])
-        weight = w.get("weight_sum") or (2 * w["n_starter"] + w["n_rotation"])
-        w["window_rating_shrunk"] = stats.shrink(w["window_rating"], weight, prior, k)
+        cid, lg = w["club_id"], w["league"]
+        neff = w.get("n_eff") if w.get("n_eff") is not None else float(w["n_signings"])
+        prior = club_shrunk.get(cid) or priors.get(lg)
+        w["window_rating_shrunk"] = stats.shrink(w["window_rating"], neff, prior, k)
+        w["sporting_shrunk"] = stats.shrink(
+            w.get("sporting_rating"), neff, club_sport.get(cid) or priors_sport.get(lg), k_sport)
+        neff_fin = w.get("n_eff_fin") if w.get("n_eff_fin") is not None else neff
+        w["financial_shrunk"] = stats.shrink(
+            w.get("financial_rating"), neff_fin, club_fin.get(cid) or priors_fin.get(lg), k_fin)
         w["shrink_target"] = prior
-        w["league_prior"] = priors.get(w["league"])
+        w["league_prior"] = priors.get(lg)
 
 
-def _weighted(sigs: list[Signing]) -> float | None:
-    num = sum((s.overall_rating or 0) * s.weight for s in sigs)
-    den = sum(s.weight for s in sigs)
+def _weighted(sigs: list[Signing], attr: str = "overall_rating") -> float | None:
+    num = den = 0.0
+    for s in sigs:
+        v = getattr(s, attr, None)
+        if v is None:
+            continue
+        num += float(v) * s.weight
+        den += s.weight
     return round(num / den, 3) if den else None
 
 
+def _eff_n(sigs: list[Signing], attr: str = "overall_rating") -> float:
+    return stats.effective_n([s.weight for s in sigs if getattr(s, attr, None) is not None])
+
+
+def _organically_resolved(ds: Dataset, club_id: str, season: int,
+                          flags: dict) -> set:
+    """Problem slots filled by incumbents or internally-promoted players
+    (no market transfer required). Uses Phase B all-comp minutes when present."""
+    league = ds.club_league.get((club_id, season))
+    club_name = ds.club_name.get(club_id, "")
+    resolved: set = set()
+    for g, flag in flags.items():
+        if not flag.is_problem:
+            continue
+        league_r = ds.pos_avg_rating(league, season, g) if league else None
+        qualifying = 0
+        for p in ds.roster(club_id, season):
+            if p.group != g:
+                continue
+            mins, avail, used_ac = ds.effective_minutes_and_avail(p.pid, club_id, season, league)
+            thr = (config.STARTER_MINUTES_SHARE * (0.75 / 0.85)) if used_ac else config.STARTER_MINUTES_SHARE
+            if not avail or mins / avail < thr:
+                continue
+            if league_r is None:
+                qualifying += 1
+            else:
+                r = ds.rating(league, season, p.name, club_name, minutes=p.minutes) if league else None
+                if r is not None and r >= league_r:
+                    qualifying += 1
+            if qualifying >= flag.required:
+                resolved.add(g)
+                break
+    return resolved
+
+
 def _window_record(ds: Dataset, club_id: str, season: int, window: str,
-                   sigs: list[Signing], flags) -> dict:
+                   sigs: list[Signing], flags,
+                   prior_addressed: set[str] | None = None,
+                   outb_win: dict | None = None) -> dict:
     validated = {g: f for g, f in flags.items() if f.validated}
     problem_groups = {g for g, f in flags.items() if f.is_problem}
-    addressed = {s.group for s in sigs if s.addressed_problem}
+    market_addressed = {s.group for s in sigs if s.addressed_problem} | (prior_addressed or set())
+    organic = _organically_resolved(ds, club_id, season, flags)
+    addressed = market_addressed | organic
+    formation = next((f.formation for f in flags.values()), None)
+    net_vals = [s.net_value_eur for s in sigs if s.net_value_eur is not None]
+    last_s = max(ds.seasons) if ds.seasons else season
+    ow = outb_win or {}
     return {
         "club_id": club_id, "club": ds.club_name.get(club_id, club_id),
         "league": ds.club_league.get((club_id, season)),
         "season": season, "season_label": util.season_label(season),
         "window": window,
+        "is_mature": bool(season <= last_s - scoring.MATURE_HORIZON_SEASONS),
+        "formation": formation,
         "n_signings": len(sigs),
         "n_starter": sum(1 for s in sigs if s.is_starter_signing),
         "n_rotation": sum(1 for s in sigs if not s.is_starter_signing),
         "weight_sum": round(sum(s.weight for s in sigs), 2),
-        "window_rating": _weighted(sigs),
+        "n_eff": round(_eff_n(sigs, "overall_rating"), 2),
+        "n_eff_fin": round(_eff_n(sigs, "financial_rating"), 2),
+        "window_rating": _weighted(sigs, "overall_rating"),
+        "sporting_rating": _weighted(sigs, "sporting_rating"),
+        "financial_rating": _weighted(sigs, "financial_rating"),
+        "net_value_m": round(sum(net_vals) / 1e6, 2) if net_vals else None,
+        "n_sales": ow.get("n_sales", 0),
+        "sales_revenue_m": ow.get("sales_revenue_m", 0.0),
+        "bosman_leakage_m": ow.get("bosman_leakage_m", 0.0),
+        "selling_score": ow.get("selling_score"),
         "problems": sorted(problem_groups),
         "validated_problems": sorted(validated),
         "problems_addressed": sorted(addressed & problem_groups),
         "problems_unaddressed": sorted(problem_groups - addressed),
         "signings": [_signing_summary(ds, s) for s in sigs],
-        "chronic_unaddressed": [],   # filled by _apply_chronic
+        "chronic_unaddressed": [],
         "problem_resolution": None,
         "window_grade": None,
     }
@@ -367,17 +445,29 @@ def _window_record(ds: Dataset, club_id: str, season: int, window: str,
 def _signing_summary(ds: Dataset, s: Signing) -> dict:
     return {
         "pid": s.pid, "name": s.name, "group": s.group,
+        "age": s.age_at_signing,
         "type": "starter" if s.is_starter_signing else "rotation",
         "weight": s.weight, "successful_seasons": s.successful_seasons,
-        "longevity_multiplier": s.longevity_multiplier,
-        "value_multiplier": s.value_multiplier, "labels": s.classification,
+        "cumulative_impact": s.cumulative_impact,
+        "stitched_loan": s.stitched_loan, "loan_fee_eur": s.loan_fee_eur,
+        "labels": s.classification,
         "fee_eur": s.fee_eur, "fee_known": s.fee_known, "is_free": s.is_free,
-        "mv_at_purchase": s.mv_at_purchase,
+        "mv_at_purchase": s.mv_at_purchase, "mv_at_entry": s.mv_at_entry,
         "from_club": ds.club_name.get(s.from_club_id or "", s.from_club_id),
         "sold": getattr(s, "_sold", False),
         "sale_fee_eur": s.sale_fee_eur,
+        "net_value_eur": s.net_value_eur,
+        "sporting_rating": s.sporting_rating,
+        "sporting_unadjusted": s.sporting_raw_unadjusted,
+        "financial_rating": s.financial_rating,
         "rating": s.overall_rating,
-        # P&L / efficiency rest on a market-value proxy when the fee is undisclosed
+        "injury_games_missed": s.injury_games_missed,
+        "injury_days": s.injury_days,
+        "used_allcomp": s.used_allcomp,
+        "spell_status": s.spell_status,
+        "loan_out_seasons": s.loan_out_seasons,
+        "is_mature": s.is_mature,
+        "financial_confidence": s.financial_confidence,
         "fee_confidence": "known" if s.fee_known else "estimated",
         "breakdown": getattr(s, "_breakdown", {}),
         "seasons_evaluated": len(s.season_evals),
@@ -386,7 +476,11 @@ def _signing_summary(ds: Dataset, s: Signing) -> dict:
 
 
 def _apply_chronic(ds: Dataset, windows: list[dict]) -> None:
-    """Penalise problems left unaddressed for >= CHRONIC_WINDOW_THRESHOLD windows."""
+    """Track formation-aware chronic problems and compute window strategy grade.
+
+    Recruitment `window_rating` stays pure (unpenalised); chronic penalties
+    apply strictly to `problem_resolution` and the blended `window_grade` so
+    squad strategy is evaluated cleanly alongside recruitment quality."""
     by_club: dict[str, list[dict]] = {}
     for w in windows:
         by_club.setdefault(w["club_id"], []).append(w)
@@ -407,36 +501,21 @@ def _apply_chronic(ds: Dataset, windows: list[dict]) -> None:
                 if g not in w["validated_problems"]:
                     streak[g] = 0
             w["chronic_unaddressed"] = sorted(chronic)
-            # PENALISE the window rating for each chronic unaddressed problem: the
-            # club keeps failing to fix a long-standing weakness.
             raw = w["window_rating"]
             w["window_rating_raw"] = raw
-            if raw is not None and chronic:
-                w["window_rating"] = round(
-                    max(0.0, raw - config.CHRONIC_RATING_PENALTY * len(chronic)), 3)
-            # problem-resolution sub-score (0..10) and blended window grade
             vp = w["validated_problems"]
-            res = (len(w["problems_addressed"]) / len(vp)) if vp else 1.0
+            vp_addressed = len(set(w["problems_addressed"]) & set(vp))
+            res = (vp_addressed / len(vp)) if vp else 1.0
             pr = res * 10.0 - config.PENALTY_PER_CHRONIC_POSITION / 10.0 * len(chronic)
             w["problem_resolution"] = round(max(0.0, min(10.0, pr)), 2)
-            if raw is not None:                      # grade blends RAW recruitment + resolution
+            if raw is not None:
                 w["window_grade"] = round(
                     config.META_RECRUITMENT_WEIGHT * raw
                     + config.META_PROBLEM_WEIGHT * w["problem_resolution"], 3)
 
 
-def _avg(values: list[float]) -> float | None:
-    vals = [v for v in values if v is not None]
-    return round(sum(vals) / len(vals), 3) if vals else None
-
-
-def _tot_weight(sigs: list[Signing]) -> float:
-    return sum(s.weight for s in sigs)
-
-
 def _hit_stats(sigs: list[Signing]) -> dict:
-    """Two-part view of a zero-inflated, bimodal score: how often a signing 'hits'
-    (rating >= HIT_THRESHOLD) and how good the hits are, plus the median."""
+    """Two-part view: hit rate (composite >= 5/10), quality given hit, median."""
     rs = [s.overall_rating for s in sigs if s.overall_rating is not None]
     if not rs:
         return {"hit_rate": None, "quality_given_hit": None, "median": None}
@@ -448,11 +527,16 @@ def _hit_stats(sigs: list[Signing]) -> dict:
     }
 
 
-def _rollups(ds: Dataset, windows: list[dict], signings: list[Signing],
-             priors: dict, k: float, bootstrap: bool = True) -> dict:
-    def pool(sigs):
-        return _weighted(sigs)
+def _net_val_m(sigs: list[Signing]) -> float | None:
+    vals = [s.net_value_eur for s in sigs if s.net_value_eur is not None]
+    return round(sum(vals) / 1e6, 1) if vals else None
 
+
+def _rollups(ds: Dataset, windows: list[dict], signings: list[Signing],
+             priors: dict, priors_sport: dict, priors_fin: dict,
+             k: float, k_sport: float, k_fin: float,
+             outb: dict | None = None, loans: list[Signing] | None = None,
+             bootstrap: bool = True) -> dict:
     by_club_season: dict = {}
     by_club: dict = {}
     by_league: dict = {}
@@ -463,44 +547,157 @@ def _rollups(ds: Dataset, windows: list[dict], signings: list[Signing],
         by_league.setdefault(s.league, []).append(s)
         by_slot.setdefault(s.group, []).append(s)
 
-    def club_league(sigs):                 # the club's (most common) league
+    loans = loans or []
+    loans_by_club: dict[str, list[Signing]] = collections.defaultdict(list)
+    for ln in loans:
+        loans_by_club[ln.club_id].append(ln)
+
+    outb_club_map = (outb or {}).get("by_club_map", {})
+
+    # Mature-cohort priors (2019..last_season-2) for clean right-censoring-free comparisons
+    mature_sigs = [s for s in signings if s.is_mature]
+    m_priors = _league_priors(mature_sigs, "overall_rating")
+    m_priors_sport = _league_priors(mature_sigs, "sporting_rating")
+    m_priors_fin = _league_priors(mature_sigs, "financial_rating")
+
+    def club_league(sigs):
         return max(set(x.league for x in sigs), key=[x.league for x in sigs].count)
 
-    club_season_rows = [{
-        "club": ds.club_name.get(cid, cid), "club_id": cid, "season": season,
-        "season_label": util.season_label(season),
-        "league": ds.club_league.get((cid, season)),
-        "n_signings": len(sigs), "rating": pool(sigs),
-        "rating_shrunk": stats.shrink(pool(sigs), _tot_weight(sigs),
-                                      priors.get(ds.club_league.get((cid, season))), k),
-        **_hit_stats(sigs),
-    } for (cid, season), sigs in by_club_season.items()]
+    club_season_rows = []
+    for (cid, season), sigs in by_club_season.items():
+        lg = ds.club_league.get((cid, season))
+        comp = _weighted(sigs, "overall_rating")
+        sp = _weighted(sigs, "sporting_rating")
+        fn = _weighted(sigs, "financial_rating")
+        club_season_rows.append({
+            "club": ds.club_name.get(cid, cid), "club_id": cid, "season": season,
+            "season_label": util.season_label(season), "league": lg,
+            "is_mature": bool(sigs[0].is_mature) if sigs else True,
+            "n_signings": len(sigs),
+            "rating": comp,
+            "rating_shrunk": stats.shrink(comp, _eff_n(sigs, "overall_rating"), priors.get(lg), k),
+            "sporting": sp,
+            "sporting_shrunk": stats.shrink(sp, _eff_n(sigs, "sporting_rating"), priors_sport.get(lg), k_sport),
+            "financial": fn,
+            "financial_shrunk": stats.shrink(fn, _eff_n(sigs, "financial_rating"), priors_fin.get(lg), k_fin),
+            "net_value_m": _net_val_m(sigs),
+            **_hit_stats(sigs),
+        })
     club_season_rows.sort(key=lambda r: -(r["rating_shrunk"] or 0))
 
-    club_rows = [{
-        "club": ds.club_name.get(cid, cid), "club_id": cid, "league": club_league(sigs),
-        "n_signings": len(sigs), "rating": pool(sigs),
-        "rating_shrunk": stats.shrink(pool(sigs), _tot_weight(sigs),
-                                      priors.get(club_league(sigs)), k),
-        **_hit_stats(sigs),
-    } for cid, sigs in by_club.items()]
+    club_rows = []
+    for cid, sigs in by_club.items():
+        lg = club_league(sigs)
+        comp = _weighted(sigs, "overall_rating")
+        sp = _weighted(sigs, "sporting_rating")
+        fn = _weighted(sigs, "financial_rating")
+        r_shr = stats.shrink(comp, _eff_n(sigs, "overall_rating"), priors.get(lg), k)
+        sp_shr = stats.shrink(sp, _eff_n(sigs, "sporting_rating"), priors_sport.get(lg), k_sport)
+        fn_shr = stats.shrink(fn, _eff_n(sigs, "financial_rating"), priors_fin.get(lg), k_fin)
+
+        # Within-league excess skill (eliminates league-prior distortion in global rankings!)
+        r_exc = round(r_shr - priors[lg], 3) if (r_shr is not None and lg in priors) else None
+        sp_exc = round(sp_shr - priors_sport[lg], 3) if (sp_shr is not None and lg in priors_sport) else None
+        fn_exc = round(fn_shr - priors_fin[lg], 3) if (fn_shr is not None and lg in priors_fin) else None
+
+        # Mature-only rollups (seasons <= last_season - 2)
+        ms = [s for s in sigs if s.is_mature]
+        m_comp = _weighted(ms, "overall_rating") if ms else None
+        m_sp = _weighted(ms, "sporting_rating") if ms else None
+        m_fn = _weighted(ms, "financial_rating") if ms else None
+        m_shr = stats.shrink(m_comp, _eff_n(ms, "overall_rating"), m_priors.get(lg), k) if ms else None
+        m_sp_shr = stats.shrink(m_sp, _eff_n(ms, "sporting_rating"), m_priors_sport.get(lg), k_sport) if ms else None
+        m_fn_shr = stats.shrink(m_fn, _eff_n(ms, "financial_rating"), m_priors_fin.get(lg), k_fin) if ms else None
+        m_exc = round(m_shr - m_priors[lg], 3) if (m_shr is not None and lg in m_priors) else None
+        m_sp_exc = round(m_sp_shr - m_priors_sport[lg], 3) if (m_sp_shr is not None and lg in m_priors_sport) else None
+        m_fn_exc = round(m_fn_shr - m_priors_fin[lg], 3) if (m_fn_shr is not None and lg in m_priors_fin) else None
+        m_hs = _hit_stats(ms) if ms else {"hit_rate": None}
+
+        # Outbound selling + standalone loan metrics
+        ob = outb_club_map.get(cid, {})
+        sell_shr = ob.get("selling_score_shrunk")
+        tot_win = (
+            round(TOTAL_WINDOW_BUY_WEIGHT * r_shr + TOTAL_WINDOW_SELL_WEIGHT * sell_shr, 3)
+            if (r_shr is not None and sell_shr is not None and ob.get("n_sales", 0) >= 3)
+            else r_shr
+        )
+        m_tot_win = (
+            round(TOTAL_WINDOW_BUY_WEIGHT * m_shr + TOTAL_WINDOW_SELL_WEIGHT * sell_shr, 3)
+            if (m_shr is not None and sell_shr is not None and ob.get("n_sales", 0) >= 3)
+            else m_shr
+        )
+        c_loans = loans_by_club.get(cid, [])
+
+        club_rows.append({
+            "club": ds.club_name.get(cid, cid), "club_id": cid, "league": lg,
+            "leagues": sorted({x.league for x in sigs if x.league}),
+            "n_signings": len(sigs),
+            "rating": comp,
+            "rating_shrunk": r_shr,
+            "rating_excess": r_exc,
+            "sporting": sp,
+            "sporting_shrunk": sp_shr,
+            "sporting_excess": sp_exc,
+            "financial": fn,
+            "financial_shrunk": fn_shr,
+            "financial_excess": fn_exc,
+            "cumulative_impact": round(sum(s.cumulative_impact for s in sigs), 1),
+            "net_value_m": _net_val_m(sigs),
+            # Mature-cohort rollups
+            "mature_n": len(ms),
+            "mature_rating": m_comp,
+            "mature_rating_shrunk": m_shr,
+            "mature_sporting_shrunk": m_sp_shr,
+            "mature_financial_shrunk": m_fn_shr,
+            "mature_excess": m_exc,
+            "mature_sporting_excess": m_sp_exc,
+            "mature_financial_excess": m_fn_exc,
+            "mature_net_value_m": _net_val_m(ms) if ms else None,
+            "mature_hit_rate": m_hs.get("hit_rate"),
+            "mature_total_window_score": m_tot_win,
+            # Outbound selling & total window score
+            "n_sales": ob.get("n_sales", 0),
+            "sales_revenue_m": ob.get("sales_revenue_m", 0.0),
+            "sale_premium_pct": ob.get("sale_premium_pct"),
+            "academy_sales_m": ob.get("academy_sales_m", 0.0),
+            "n_bosman_leaks": ob.get("n_bosman_leaks", 0),
+            "bosman_leakage_m": ob.get("bosman_leakage_m", 0.0),
+            "selling_score": ob.get("selling_score"),
+            "selling_score_shrunk": sell_shr,
+            "selling_excess": ob.get("selling_excess"),
+            "total_window_score": tot_win,
+            # Standalone incoming loans
+            "n_loans": len(c_loans),
+            "loan_rating": _weighted(c_loans, "overall_rating") if c_loans else None,
+            "loan_sporting": _weighted(c_loans, "sporting_rating") if c_loans else None,
+            **_hit_stats(sigs),
+        })
 
     if bootstrap:
         arrays = {cid: np.array([s.overall_rating or 0 for s in sigs])
                   for cid, sigs in by_club.items()}
         weights = {cid: np.array([s.weight for s in sigs])
                    for cid, sigs in by_club.items()}
-        club_prior = {cid: priors.get(club_league(sigs)) or 0
-                      for cid, sigs in by_club.items()}
+        seasons_map = {cid: np.array([s.season for s in sigs])
+                       for cid, sigs in by_club.items()}
+        club_lg_map = {cid: club_league(sigs) for cid, sigs in by_club.items()}
+        club_prior = {cid: priors.get(club_lg_map[cid]) or 0 for cid in by_club}
         eligible = {cid for cid, sigs in by_club.items() if len(sigs) >= 10}
-        ci = stats.bootstrap_club_intervals(arrays, weights, club_prior, k, eligible)
+        ci = stats.bootstrap_club_intervals(
+            arrays, weights, club_prior, k, eligible,
+            club_league=club_lg_map, club_seasons=seasons_map,
+        )
         for r in club_rows:
             r.update(ci.get(r["club_id"], {}))
     club_rows.sort(key=lambda r: -(r["rating_shrunk"] or 0))
 
     league_rows = sorted(
-        [{"league": lg, "n_signings": len(sigs), "rating": pool(sigs)}
-         for lg, sigs in by_league.items()],
+        [{
+            "league": lg, "n_signings": len(sigs),
+            "rating": _weighted(sigs, "overall_rating"),
+            "sporting": _weighted(sigs, "sporting_rating"),
+            "financial": _weighted(sigs, "financial_rating"),
+        } for lg, sigs in by_league.items()],
         key=lambda r: -(r["rating"] or 0))
 
     # market efficiency by position
@@ -517,17 +714,42 @@ def _rollups(ds: Dataset, windows: list[dict], signings: list[Signing],
             "avg_fee_m": round(avg_fee / 1e6, 2),
             "avg_premium_pct": round(100 * sum(prem) / len(prem), 1) if prem else None,
             "avg_rating": round(sum(rats) / len(rats), 2) if rats else None,
+            "avg_sporting": _weighted(sigs, "sporting_rating"),
+            "avg_financial": _weighted(sigs, "financial_rating"),
             "rating_per_10m": round((sum(rats) / len(rats)) / (avg_fee / 1e7), 2)
             if rats and avg_fee >= 1e6 else None,
         })
     pos_rows.sort(key=lambda r: -(r["avg_premium_pct"] or -999))
 
     return {
-        "overall_rating": pool(signings),
+        "overall_rating": _weighted(signings, "overall_rating"),
+        "overall_sporting": _weighted(signings, "sporting_rating"),
+        "overall_financial": _weighted(signings, "financial_rating"),
+        "mature_overall_rating": _weighted(mature_sigs, "overall_rating") if mature_sigs else None,
+        "mature_league_priors": m_priors,
+        "mature_league_priors_sporting": m_priors_sport,
+        "mature_league_priors_financial": m_priors_fin,
         "by_club_season": club_season_rows,
         "by_club": club_rows,
         "by_league": league_rows,
         "by_position": pos_rows,
         "league_priors": priors,
+        "league_priors_sporting": priors_sport,
+        "league_priors_financial": priors_fin,
         "shrinkage_k": k,
+        "shrinkage_k_sporting": k_sport,
+        "shrinkage_k_financial": k_fin,
+        "outbound_summary": {
+            "n_sales": len((outb or {}).get("sales", [])),
+            "total_sales_bn": (outb or {}).get("total_sales_bn", 0.0),
+            "n_bosman_leaks": len((outb or {}).get("bosman_leaks", [])),
+            "total_bosman_leakage_bn": (outb or {}).get("total_bosman_leakage_bn", 0.0),
+            "shrinkage_k": (outb or {}).get("shrinkage_k"),
+            "league_priors": (outb or {}).get("league_priors", {}),
+        },
+        "loans_summary": {
+            "n_loans": len(loans),
+            "overall_loan_rating": _weighted(loans, "overall_rating") if loans else None,
+            "overall_loan_sporting": _weighted(loans, "sporting_rating") if loans else None,
+        },
     }
