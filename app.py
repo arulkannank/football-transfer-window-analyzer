@@ -480,7 +480,7 @@ def _overview(cs, lg):
                weight=("weight", "sum"), w_fin=("w_fin", "sum"), signings=("rating", "size")))
     ps["Composite"] = ps["wc"] / ps["weight"]
     ps["Sporting"] = ps["ws"] / ps["weight"]
-    ps["Financial"] = ps["wf"] / ps["w_fin"].replace(0, pd.NA)
+    ps["Financial"] = ps["wf"] / ps["w_fin"].where(ps["w_fin"] > 0)
     melted = ps.melt(id_vars=["season_label", "signings"],
                      value_vars=["Composite", "Sporting", "Financial"],
                      var_name="Axis", value_name="Score").dropna(subset=["Score"])
@@ -709,8 +709,12 @@ def _problems_tab(cid):
                   "season_label": "Season", "window": "Window", "formation": "Formation",
                   "problems": "Flagged", "problems_addressed": "Addressed",
                   "problems_unaddressed": "Unaddressed", "chronic": "Chronic"})
-    st.dataframe(pr, width="stretch", hide_index=True) if not pr.empty else \
+    # A plain if/else, not a conditional expression: Streamlit "magic" st.write()s any
+    # bare non-call expression, which crashed in st.help on Python 3.14/Streamlit 1.68.
+    if pr.empty:
         st.info("No flagged problem positions in range.")
+    else:
+        st.dataframe(pr, width="stretch", hide_index=True)
 
 
 def _byposition_tab(cs):
@@ -728,7 +732,8 @@ def _byposition_tab(cs):
                 spend_m=("fee_m", "sum")))
     grp["Composite"] = (grp["wc"] / grp["weight"]).round(2)
     grp["Sporting"] = (grp["ws"] / grp["weight"]).round(2)
-    grp["Financial"] = (grp["wf"] / grp["w_fin"].replace(0, pd.NA)).round(2)
+    # .where() keeps float dtype (NaN, not pd.NA): pandas 3 can't round an object column holding pd.NA
+    grp["Financial"] = (grp["wf"] / grp["w_fin"].where(grp["w_fin"] > 0)).round(2)
     grp["spend_m"] = grp["spend_m"].round(1)
     grp["position"] = grp["group"].map(SLOT_NAMES)
     order = list(SLOT_NAMES.values())
@@ -1531,7 +1536,7 @@ def render_compare():
                     weight=("weight", "sum"), w_fin=("w_fin", "sum")))
         grp["Composite"] = grp["wc"] / grp["weight"]
         grp["Sporting"] = grp["ws"] / grp["weight"]
-        grp["Financial"] = grp["wf"] / grp["w_fin"].replace(0, pd.NA)
+        grp["Financial"] = grp["wf"] / grp["w_fin"].where(grp["w_fin"] > 0)
         grp["position"] = grp["group"].map(SLOT_NAMES)
 
         a, b = st.columns(2)
